@@ -1,0 +1,27 @@
+{
+  "name": "tsproof",
+  "displayName": "tsproof",
+  "description": "See which TypeScript functions are proved, and what breaks the ones that are not.",
+  "version": "0.2.0",
+  "publisher": "probita-ai",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/probita-ai/tsproof.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Linters", "Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:typescript", "onLanguage:typescriptreact"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "tsproof runs the copy installed in your project." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [{ "command": "tsproof.check", "title": "tsproof: Check This File" }],
+    "configuration": {
+      "title": "tsproof",
+      "properties": {
+        "tsproof.checkOnSave": { "type": "boolean", "default": true, "description": "Check a file each time it is saved." },
+        "tsproof.nodePath": { "type": "string", "default": "node", "scope": "machine", "description": "Node.js 22.18 or later." }
+      }
+    }
+  }
+}

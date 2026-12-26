@@ -4,7 +4,9 @@ Contracts for TypeScript, checked by proof: a verifier built on the TypeScript c
 
 You say what a function needs and what it promises. `tsproof` proves the promise for every allowed input, or shows you an input that breaks it.
 
-> **Status: early (0.1).** It covers a small, pure subset of TypeScript and has not been independently reviewed. Anything outside the subset is refused, not guessed at.
+[Documentation](https://probita-ai.github.io/tsproof/) · [Guide for AI agents](docs/agents.md) · [JSON format](docs/json.md) · [Roadmap](docs/roadmap.md)
+
+> **Status: early (0.2).** It covers a subset of TypeScript and has not been independently reviewed. Anything outside the subset is refused, not guessed at.
 
 ## Try it
 
@@ -34,33 +36,40 @@ $ npx tsproof check max.ts
       counterexample: a = -1, b = 0, result = -1
 ```
 
-Fix the comparison and it reports `✓ verified`. More in [examples/verified](examples/verified), including binary search, and [examples/broken](examples/broken).
+Fix the comparison and it reports `✓ verified`. More in [examples/verified](examples/verified), including binary search and an in-place sort, and [examples/broken](examples/broken).
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `tsproof check src` | Proves every contract. Exit code 0 only if all of them hold. |
+| `tsproof check src --tests found` | Also writes a failing test for each input that breaks a contract. |
 | `tsproof build src --out dist` | Checks, then writes JavaScript with the contracts erased. Writes nothing if a proof fails. |
 | `tsproof build src --out dist --guard` | Also makes exported functions check argument types and `requires` at run time. |
 | `tsproof audit src` | Finds contracts that are too weak to notice a changed body. |
 | `tsproof diff src --base main` | Fails if any contract is weaker than at a git ref. |
 
-Options: `--json`, `--verbose`, `--timeout MS`, `--dump-smt DIR`. Exit codes: 0 passed, 1 not passed, 2 could not run.
+Options: `--json`, `--github` (annotations for GitHub), `--verbose`, `--jobs N`, `--no-cache`, `--timeout MS`, `--dump-smt DIR`. Exit codes: 0 passed, 1 not passed, 2 could not run.
+
+Goals are solved in parallel, and proofs are remembered in `node_modules/.cache/tsproof`, so only what changed is proved again. For a release, use `--no-cache` to prove everything from scratch.
 
 ## Writing contracts
 
-Contracts are ordinary function calls at the top of a top-level function, so your editor and compiler already understand them.
+Contracts are ordinary function calls at the top of a function or class method, so your editor and compiler already understand them.
 
 | Contract | Meaning |
 | --- | --- |
 | `requires(p)` | Callers must prove `p`. The body may rely on it. |
 | `ensures((r) => p)` | `p` holds for the returned value `r`. |
 | `total()` | The function always terminates. |
-| `decreases(n)` | An integer that never goes below 0 and falls on each loop pass or recursive call. |
+| `decreases(n)` | An integer that never goes below 0 and falls on each loop pass or recursive call. Not needed for `for...of`. |
 | `invariant(p)` | Holds every time a loop condition is evaluated. Goes first in the loop body. |
+| `modifies(x)` | The function may change `x`, an array or object parameter, or `this`. |
+| `old(x)` | The value of `x` when the function was called. |
+| `fresh()` | The returned array or object is new, so callers may change it. |
 | `assert(p)` | Prove `p` here, then use it. |
 | `spec()` | A proof-only function that contracts can call. |
+| `index()` | Position of the current item in a `for...of` loop. In an `invariant`, the number of items already handled. In `for (const [i, x] of xs.entries())`, `i` means the same. |
 | `forall(lo, hi, (i) => p)`, `exists(…)`, `implies(p, q)` | For use inside contracts. |
 | `assume(p)`, `trusted()` | Accept a fact, or a whole function, without proof. Always listed in the report. |
 
@@ -73,11 +82,48 @@ Without `total()`, a postcondition means "if this returns, then…".
 
 The two don't mix, apart from literals. Inside contracts, `int` arithmetic is exact and unbounded.
 
+### Changing arrays and objects
+
+A function may change what it made itself, and the parameters it lists in `modifies`. Callers then know only what `ensures` says about them.
+
+```ts
+export const pay = (from: Wallet, to: Wallet, amount: int): void => {
+  total();
+  modifies(from, to);
+  requires(amount > 0 && amount <= from.coins);
+  requires(to.coins >= 0 && to.coins + amount <= Number.MAX_SAFE_INTEGER);
+  ensures(() => from.coins === old(from.coins) - amount && to.coins === old(to.coins) + amount);
+  from.coins -= amount;
+  to.coins += amount;
+};
+```
+
+If `from` and `to` were the same wallet, the promise would be false. So every caller has to show that a changed argument is not also passed as another one.
+
+### Class methods
+
+Methods can have contracts that mention `this`. A method that overrides one with a contract needs its own, and it must accept every call the original accepts and promise at least as much. Constructors, static methods, getters and setters can't have contracts.
+
+## Proved utilities
+
+`tsproof/std` has 26 small functions for integers and integer arrays. Each one is proved to do what its contract says, for every allowed input.
+
+```ts
+import { clamp, indexOf, sortedIndex, sum } from "tsproof/std";
+
+sum([3, 4, 5]); // 12
+sortedIndex([10, 20, 30], 25); // 2
+```
+
+They run as plain JavaScript and load nothing else, and you can use them with or without contracts of your own. In a verified function, you can rely on everything they promise. Import from `tsproof/std/int`, `/array` or `/sorted` if you prefer a single group.
+
+[See every function and its contract](https://probita-ai.github.io/tsproof/), or read the [same list as Markdown](std/README.md). What a function `requires` is proved for verified callers but not checked at run time.
+
 ## Beyond proving
 
 Three things a passing proof does not tell you:
 
-**Is the contract worth anything?** `audit` makes small changes to each body, such as `>` to `<`, and proves it again. If the changed body still passes but returns something different, the contract has a hole:
+**Is the contract worth anything?** `check` fails if every possible result would satisfy the contract, or if no input meets its `requires`. `audit` goes further. It makes small changes to each body, such as `>` to `<`, and proves it again. If the changed body still passes but returns something different, the contract has a hole:
 
 ```console
 ✗ pick  0/2 changes caught, 1 harmless
@@ -89,21 +135,47 @@ Three things a passing proof does not tell you:
 
 **What if the caller isn't checked?** Proofs cover verified callers only. `--guard` protects exported functions from everyone else. A guard runs its `requires` in full on each call, so one with nested `forall` can cost more than the function itself. Guards use ordinary JavaScript arithmetic.
 
+## In CI and your editor
+
+This workflow checks every push, and on pull requests also fails if a contract got weaker. Problems appear on the lines they concern.
+
+```yaml
+name: Proofs
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tsproof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: npm ci
+      - uses: probita-ai/tsproof@v0.2.0
+        with:
+          paths: src
+```
+
+The [VS Code extension](editors/vscode) shows which functions are proved, and what breaks the others, each time you save. It isn't on the Marketplace yet, so you build it from this repository.
+
 ## What is supported
 
-Top-level functions over `int`, `number`, `boolean`, arrays of those, and plain records; `let`/`const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `break`, `continue`, recursion, calls to other functions with contracts, and a few `Math` and `Number` functions. In `for (const x of xs)` the invariants can mention `x`; to name the position, write `for (const [i, x] of xs.entries())`, where `i` is the index and can appear in invariants and `decreases`.
+- **Values:** `int`, `number`, `boolean`, `string`, arrays of those, plain records, optional fields, `null` and `undefined`, literal types, unions, and class instances.
+- **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays and `array.entries()`, `break`, `continue`, and assignment to variables, array items and fields.
+- **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, and `includes`, `startsWith`, `endsWith`, `indexOf`, `charAt` and `slice` on strings.
 
-Not supported, and reported as an error if used in a verified function: changing objects or arrays, strings, classes, closures, async code, generics, unions, optional fields, bitwise operators, and calls to functions with no contract.
+Not supported, and reported as an error if used in a verified function: arrays of objects or of arrays, putting a different array or object into an existing object's field, closures, async code, generics, destructuring, optional chaining, exceptions used for control flow, bitwise operators, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
 
 ## What a pass relies on
 
 - tsproof's model of JavaScript. The tests compare its operators with the real engine, but the translation itself is not proved.
 - Z3, the TypeScript compiler and your JavaScript engine.
 - Your contracts. A proof shows that code meets its contract, not that the contract says what you meant.
-- Everything listed as `assume` or `trusted`. Trusted functions must not change their arguments.
+- Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
 - Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, and arguments of the declared types (or `--guard`).
 
-If Z3 can't decide a goal in time, the result is "not proved", never a pass. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
+If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
 
 ## Development
 
@@ -112,7 +184,9 @@ npm install
 npm test
 ```
 
-`src/frontend.ts` reads contracts, `src/vcgen.ts` turns functions into goals, and `src/solver.ts` asks Z3. `test/soundness.test.ts` holds wrong programs that must never pass; add one whenever you extend the subset.
+`src/frontend.ts` reads contracts, `src/exec.ts` runs functions symbolically, `src/vcgen.ts` collects the goals, and `src/solver.ts` asks Z3. `npm run docs` and `npm run site` write the documentation from the source. `npm run test:vscode` tries the extension in your own VS Code. `test/soundness.test.ts` holds wrong programs that must never pass; add one whenever you extend the subset.
+
+To release, run `npm version minor` (or `patch`) on a branch without tagging (`--no-git-tag-version`), merge it, then push a tag such as `v0.3.0` from `main`. A workflow runs the tests and publishes that version to npm.
 
 ## License
 

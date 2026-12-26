@@ -1,8 +1,14 @@
+import type { Pool } from "./pool.ts";
 import type { FnGoals, Obligation, SpecDef } from "./vcgen.ts";
-import { PRELUDE, type Val, and } from "./values.ts";
-import { evaluate, loadZ3 } from "./z3.ts";
+import { PRELUDE, type Val, and, isScalar } from "./values.ts";
 
-export interface Answer { status: "proved" | "failed" | "unknown"; detail?: string; model?: { label: string; value: string }[] }
+export interface Answer {
+  status: "proved" | "failed" | "unknown";
+  detail?: string;
+  model?: { label: string; value: string }[];
+  /** Each parameter as JavaScript source, when the whole value is known. */
+  inputs?: { label: string; source: string }[];
+}
 const PREVIEW = 8;
 
 const mentions = (text: string): Set<string> => new Set(text.match(/[A-Za-z0-9_]+![0-9]+(?:_len)?/g) ?? []);
@@ -21,84 +27,58 @@ export const script = (goals: FnGoals, asserts: string[], specs: Iterable<SpecDe
   return [`(set-option :timeout ${timeout})`, PRELUDE.trim(), ...defs, ...decls, ...asserts.map((a) => `(assert ${a})`), "(check-sat)"].join("\n");
 };
 
-export const solve = async (goals: FnGoals, o: Obligation, specs: Iterable<SpecDef>, timeout: number): Promise<Answer & { smt: string }> => {
-  const terms: { label: string; val: Val }[] = [];
-  const flatten = (label: string, val: Val): void => {
-    if (val.k === "record") for (const [f, v] of Object.entries(val.fields)) flatten(`${label}.${f}`, v);
-    else if (val.k !== "void") terms.push({ label, val });
-  };
-  for (const s of o.show) flatten(s.label, s.val);
-  // Pin shown terms to names so that every symbol they use is declared.
-  const asks = terms.flatMap(({ val }) =>
-    val.k === "array" ? [val.len, ...Array.from({ length: PREVIEW }, (_, i) => `(select ${val.t} ${i})`)] : [(val as { t: string }).t]);
-  const smt = script(goals, [...o.facts, `(not ${o.goal})`, ...asks.map((a) => `(= ${a} ${a})`)], specs, timeout);
-  const { result, values } = await run(smt, asks);
-  if (result === "unsat") return { status: "proved", smt };
-  if (result !== "sat") return { status: "unknown", detail: result, smt };
-  let i = 0;
-  const model = terms.map(({ label, val }) => {
-    if (val.k !== "array") return { label, value: values[i++] ?? "?" };
-    const len = Number(values[i++]);
-    const items = values.slice(i, i + PREVIEW).slice(0, len);
-    i += PREVIEW;
-    return { label, value: `[${items.join(", ")}${len > PREVIEW ? `, … ${len} items` : ""}]` };
-  });
-  return { status: "failed", model, smt };
-};
+/** Collects the terms of a value, and later writes it as JavaScript using what the solver found for them. */
+class Reader {
+  terms: string[] = [];
+  arrays: { t: string; len: string }[] = [];
+  values: string[] = [];
+  found: { length: number; items: string[] }[] = [];
 
-export const satisfiable = async (goals: FnGoals, facts: string[], specs: Iterable<SpecDef>, timeout: number): Promise<boolean | undefined> => {
-  const { result } = await run(script(goals, [and(facts)], specs, timeout), []);
-  return result === "sat" ? true : result === "unsat" ? false : undefined;
-};
-
-const run = async (smt: string, asks: string[]): Promise<{ result: string; values: string[] }> => {
-  const z3 = (await loadZ3()).Z3;
-  const cfg = z3.mk_config();
-  const ctx = z3.mk_context(cfg);
-  z3.del_config(cfg);
-  try {
-    const answer = (await evaluate(ctx, smt)).trim();
-    // Anything but a clean verdict is an internal fault and must never read as a proof.
-    if (answer.includes("(error")) throw new Error(`Z3 rejected a generated goal: ${answer}\n${smt}`);
-    if (answer === "unknown") {
-      const why = (await evaluate(ctx, "(get-info :reason-unknown)")).match(/"(.*)"/)?.[1] ?? "";
-      return { result: /timeout|canceled/.test(why) ? "solver timed out" : `solver gave up${why ? `: ${why}` : ""}`, values: [] };
+  read(v: Val): (short: boolean) => string {
+    if (isScalar(v)) { const i = this.terms.push(v.t) - 1; return () => this.values[i] ?? "?"; }
+    if (v.k === "array") {
+      const i = this.arrays.push({ t: v.t, len: v.len }) - 1;
+      return (short) => {
+        const a = this.found[i];
+        if (!a || (a.items.length < a.length && !short)) return "?";
+        const cut = short && a.length > PREVIEW;
+        return `[${(cut ? a.items.slice(0, PREVIEW) : a.items).join(", ")}${cut ? `, … ${a.length} items` : ""}]`;
+      };
     }
-    if (answer !== "sat" && answer !== "unsat") throw new Error(`unexpected Z3 answer: ${answer}`);
-    if (answer === "unsat" || asks.length === 0) return { result: answer, values: [] };
-    const raw = await evaluate(ctx, `(get-value (${asks.join(" ")}))`);
-    if (raw.includes("(error")) return { result: answer, values: [] };
-    const parsed = parse(raw) as Sexp[];
-    return { result: answer, values: parsed.map((p) => show((p as Sexp[])[1]!)) };
-  } finally {
-    z3.del_context(ctx);
+    if (v.k === "record") {
+      const fields = Object.entries(v.fields).map(([f, x]) => [f, this.read(x)] as const);
+      return (short) => `{ ${fields.map(([f, x]) => `${f}: ${x(short)}`).join(", ")} }`;
+    }
+    if (v.k === "union") {
+      const tag = this.terms.push(v.tag) - 1;
+      const alts = v.alts.map((a) => this.read(a));
+      return (short) => alts[Number(this.values[tag])]?.(short) ?? "?";
+    }
+    return () => (v.k === "null" ? "null" : v.k === "absent" || v.k === "ref" ? "?" : "undefined");
   }
+}
+
+export const solve = async (pool: Pool, goals: FnGoals, o: Obligation, specs: Iterable<SpecDef>, timeout: number): Promise<Answer & { smt: string }> => {
+  const r = new Reader();
+  const shown = o.show.map(({ label, val }) => ({ label, write: r.read(val) }));
+  const inputs = o.inputs.map(({ label, val }) => ({ label, write: r.read(val) }));
+  // Pin shown terms to names so that every symbol they use is declared.
+  const pins = [...r.terms, ...r.arrays.flatMap((a) => [a.len, `(select ${a.t} 0)`])].map((t) => `(= ${t} ${t})`);
+  const smt = script(goals, [...o.facts, `(not ${o.goal})`, ...pins], specs, timeout);
+  const raw = await pool.solve({ smt, terms: r.terms, arrays: r.arrays });
+  if (raw.result === "unsat") return { status: "proved", smt };
+  if (raw.result !== "sat") return { status: "unknown", detail: raw.result, smt };
+  r.values = raw.values;
+  r.found = raw.arrays;
+  return {
+    status: "failed", smt,
+    model: shown.map(({ label, write }) => ({ label, value: write(true) })),
+    inputs: inputs.map(({ label, write }) => ({ label, source: write(false) })),
+  };
 };
 
-type Sexp = string | Sexp[];
-const parse = (text: string): Sexp => {
-  const stack: Sexp[][] = [[]];
-  for (const tok of text.match(/[()]|[^\s()]+/g) ?? []) {
-    if (tok === "(") stack.push([]);
-    else if (tok === ")") { const x = stack.pop()!; stack.at(-1)!.push(x); }
-    else stack.at(-1)!.push(tok);
-  }
-  return stack[0]![0]!;
-};
-
-const show = (s: Sexp): string => {
-  if (typeof s === "string") return s;
-  if (s[0] === "-") return `-${show(s[1]!)}`;
-  if (s[0] === "_") return ({ NaN: "NaN", "+oo": "Infinity", "-oo": "-Infinity", "+zero": "0", "-zero": "-0" } as Record<string, string>)[s[1] as string] ?? "?";
-  if (s[0] === "fp") {
-    const bits = s.slice(1).map((b) => {
-      const x = b as string;
-      return x[1] === "b" ? x.slice(2) : [...x.slice(2)].map((h) => parseInt(h, 16).toString(2).padStart(4, "0")).join("");
-    }).join("");
-    const view = new DataView(new ArrayBuffer(8));
-    view.setBigUint64(0, BigInt(`0b${bits}`));
-    const n = view.getFloat64(0);
-    return Object.is(n, -0) ? "-0" : String(n);
-  }
-  return "?";
+export const satisfiable = async (pool: Pool, goals: FnGoals, facts: string[], specs: Iterable<SpecDef>, timeout: number): Promise<boolean | undefined> => {
+  // Asked as "can this be refuted?", so a cached answer means the facts contradict each other.
+  const { result } = await pool.solve({ smt: script(goals, [and(facts)], specs, timeout), terms: [], arrays: [] });
+  return result === "sat" ? true : result === "unsat" ? false : undefined;
 };

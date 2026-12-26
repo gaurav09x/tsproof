@@ -5,6 +5,7 @@ import { type FunctionReport, type Report, verify } from "./api.ts";
 import { type AuditReport, audit } from "./audit.ts";
 import { emit } from "./build.ts";
 import { type DiffReport, diff } from "./diff.ts";
+import { writeTests } from "./tests.ts";
 
 const HELP = `tsproof: prove that TypeScript functions meet their contracts
 
@@ -14,6 +15,10 @@ const HELP = `tsproof: prove that TypeScript functions meet their contracts
   tsproof audit <files or folders>            find contracts too weak to notice a changed body
   tsproof diff <files or folders> --base REF  fail if a contract got weaker than at git REF
 
+  --tests DIR     with check: write a failing test for each counterexample
+  --github        with check or diff: also print GitHub annotations
+  --jobs N        solver processes to run at once (default: half the cores, at most 8)
+  --no-cache      prove everything again, ignoring earlier results
   --guard         with build: exported functions check argument types and requires at run time
   --json          machine-readable report
   --verbose       list proved goals too
@@ -47,9 +52,17 @@ const printFunction = (f: FunctionReport, verbose: boolean): void => {
     if (g.detail) console.log(`      ${g.detail}; not proved and not disproved`);
     if (g.counterexample?.length) {
       console.log(`      ${g.concrete ? "counterexample" : "possible counterexample"}: ${g.counterexample.map((c) => `${c.label} = ${c.value}`).join(", ")}`);
-      if (!g.concrete) console.log(color("dim", "      Loops and calls are known only by their contracts, so a stronger invariant or ensures may be what is missing."));
     }
+    if (g.hint) console.log(color("dim", `      ${g.hint}`));
   }
+};
+
+/** GitHub shows these on the changed lines of a pull request. */
+const annotate = (e: { file?: string; line?: number; column?: number; message: string }): void => {
+  const text = (s: string): string => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  const place = (s: string): string => text(s).replace(/:/g, "%3A").replace(/,/g, "%2C");
+  const where = e.file ? `file=${place(path.relative(process.env.GITHUB_WORKSPACE ?? process.cwd(), e.file))},line=${e.line},col=${e.column}` : "";
+  console.log(`::error ${where}${where ? "," : ""}title=tsproof::${text(e.message)}`);
 };
 
 const printSummary = (r: Report): void => {
@@ -96,13 +109,16 @@ const main = async (): Promise<number> => {
     options: {
       json: { type: "boolean", default: false }, verbose: { type: "boolean", default: false }, help: { type: "boolean", short: "h" },
       timeout: { type: "string", default: "10000" }, out: { type: "string" }, "dump-smt": { type: "string" },
-      guard: { type: "boolean", default: false }, base: { type: "string" },
+      guard: { type: "boolean", default: false }, tests: { type: "string" }, github: { type: "boolean", default: false },
+      jobs: { type: "string" }, "no-cache": { type: "boolean", default: false }, base: { type: "string" },
     },
   });
   const [command, ...paths] = positionals;
   if (v.help) { console.log(HELP); return 0; }
   const timeout = Number(v.timeout);
-  if (!["check", "build", "audit", "diff"].includes(command ?? "") || paths.length === 0 || (command === "build" && !v.out) || (command === "diff" && !v.base) || (v.guard && command !== "build") || !(Number.isInteger(timeout) && timeout > 0)) {
+  const jobs = v.jobs === undefined ? undefined : Number(v.jobs);
+  const cache = !v["no-cache"];
+  if (!["check", "build", "audit", "diff"].includes(command ?? "") || paths.length === 0 || (command === "build" && !v.out) || (command === "diff" && !v.base) || (v.guard && command !== "build") || (v.tests && command !== "check") || (jobs !== undefined && !(Number.isInteger(jobs) && jobs > 0)) || !(Number.isInteger(timeout) && timeout > 0)) {
     console.error(HELP);
     return 2;
   }
@@ -110,9 +126,10 @@ const main = async (): Promise<number> => {
     const d = await diff(paths, v.base!, timeout);
     if (v.json) console.log(JSON.stringify(d, null, 2));
     else printDiff(d, v.base!);
+    if (v.github) d.errors.concat(d.functions.flatMap((f) => f.findings.map((x) => ({ file: f.file, line: f.line, column: 1, message: `${f.name}: ${x.message}` })))).forEach(annotate);
     return d.errors.length ? 2 : d.ok ? 0 : 1;
   }
-  const report = await verify(paths, { timeout, dumpSmt: v["dump-smt"], onFunction: v.json ? undefined : (f) => printFunction(f, v.verbose) });
+  const report = await verify(paths, { timeout, jobs, cache, dumpSmt: v["dump-smt"], onFunction: v.json ? undefined : (f) => printFunction(f, v.verbose) });
   if (command === "audit") {
     if (!v.json) printSummary(report);
     if (!report.ok) {
@@ -120,13 +137,31 @@ const main = async (): Promise<number> => {
       else console.log("Audit needs a passing check first.");
       return report.errors.length ? 2 : 1;
     }
-    const a = await audit(report, Math.min(timeout, 2000));
+    const a = await audit(report, Math.min(timeout, 2000), { jobs, cache });
     if (v.json) console.log(JSON.stringify({ report, audit: a }, null, 2));
     else printAudit(a);
     return a.some((f) => f.survivors.some((s) => s.certain)) ? 1 : 0;
   }
   if (v.json) console.log(JSON.stringify(report, null, 2));
   else printSummary(report);
+  if (v.github) {
+    report.errors.forEach(annotate);
+    for (const f of report.functions) {
+      if (f.error) annotate({ ...f.error, message: `${f.name}: ${f.error.message}` });
+      if (f.status === "conditional") annotate({ ...f, message: `${f.name} relies on unverified: ${f.reliesOn.join(", ")}` });
+      for (const g of f.goals) {
+        if (g.status === "proved") continue;
+        const values = g.counterexample?.map((c) => `${c.label} = ${c.value}`).join(", ");
+        annotate({ ...g, message: [`${f.name}, ${g.kind}: ${g.message}`, values && `${g.concrete ? "Counterexample" : "Possible counterexample"}: ${values}`, g.hint].filter(Boolean).join("\n") });
+      }
+    }
+  }
+  if (v.tests) {
+    const t = writeTests(report, v.tests);
+    const say = v.json ? console.error : console.log;
+    if (t.written.length) say(`Wrote ${t.written.length} test file(s) to ${v.tests}`);
+    for (const s of t.skipped) say(`No test for ${s.name}: ${s.why}`);
+  }
   if (command === "build") {
     const say = v.json ? console.error : console.log;
     if (report.ok) say(`Wrote ${emit(v.out!, report, v.guard).length} file(s) to ${v.out}`);

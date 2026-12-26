@@ -28,6 +28,15 @@ export const spec = (): void => {};
 /** The body is not checked; the contract is taken as an axiom and listed in the report. */
 export const trusted = (): void => {};
 
+/** The arrays or objects (parameters, or `this`) that the function may change. Nothing else passed in may be the same object. */
+export const modifies = (..._targets: unknown[]): void => {};
+
+/** The result is a new array or object that nothing else refers to, so a caller may change it. */
+export const fresh = (): void => {};
+
+/** The value when the function was called: `ensures(() => xs.length === old(xs).length)`. Contracts only. */
+export const old = <T>(value: T): T => value;
+
 /** Prove a fact here, then use it below. */
 export const assert = (_condition: boolean): void => {};
 
@@ -43,6 +52,12 @@ export const forall = (_lo: int, _hi: int, _p: (i: int) => boolean): boolean => 
 export const exists = (_lo: int, _hi: int, _p: (i: int) => boolean): boolean => {
   return true;
 };
+
+/**
+ * Position of the current item in the innermost for...of loop. In an invariant, that is the number
+ * of items already handled. Contracts only.
+ */
+export const index = (): int => 0;
 
 /** Logical implication. Contracts only. */
 export const implies = (p: boolean, q: boolean): boolean => {

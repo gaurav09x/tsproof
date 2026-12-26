@@ -1,0 +1,98 @@
+# Guide for AI coding agents
+
+How to write code that `tsproof` can prove, and what to do when a proof fails. People can use it too.
+
+## The rule that matters most
+
+**Do not weaken a contract to make a proof pass.** Unless the user asks for it, never:
+
+- remove or loosen an `ensures`
+- add or tighten a `requires`
+- add `assume` or `trusted`
+- remove `total`, `invariant` checks that found a problem, or the contract itself
+
+A failed proof usually means the code is wrong. If you believe the contract is wrong, stop and tell the user why, with the counterexample.
+
+Before you finish, run both commands. The second compares your contracts with the starting point and fails if any got weaker.
+
+```sh
+npx tsproof check src
+npx tsproof diff src --base HEAD
+```
+
+## Steps for a new function
+
+1. Write the contract first. Say what callers must supply (`requires`) and what they get (`ensures`).
+2. Add `total()` unless the function may run forever.
+3. Write the body using only the supported subset listed in the README.
+4. Run `npx tsproof check <file> --json` and fix what it reports.
+5. Run `npx tsproof audit <file>`. If a changed body still passes, the contract says too little, so strengthen it.
+
+A good postcondition says what the result **is**, not just something true about it. For `max`, `r >= a && r >= b` also allows returning infinity. Adding `r === a || r === b` settles it.
+
+## Choosing invariants
+
+An invariant is what is true each time the loop condition is checked. After the loop, tsproof knows only the invariants and that the condition is false. So ask: *what do I need at the end, and what is the version of that for a loop that is part way through?*
+
+| At the end you need | Part way through |
+| --- | --- |
+| `forall(0, xs.length, …)` | `forall(0, i, …)` |
+| `out.length === xs.length` | `out.length === i` |
+| `total === sumTo(xs, xs.length)` | `total === sumTo(xs, i)` |
+
+Nearly every index loop also needs the range of the index: `invariant(0 <= i && i <= xs.length)`. In a `for...of` loop, use `index()` as `i`.
+
+Everything a loop changes is forgotten unless an invariant mentions it, including the contents of arrays and objects.
+
+## When a proof fails
+
+Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
+
+| `kind` | What it means | Usual fix |
+| --- | --- | --- |
+| `ensures` | The promise does not hold | Fix the code, or add the missing invariant if a loop is involved |
+| `invariant` | False on entry, or not kept by a pass | Correct it, or add another invariant it depends on |
+| `precondition` | A call does not meet `requires` | Check the condition before the call |
+| `overflow` | A result may leave the safe integer range | Bound the inputs or the running value |
+| `bounds` | An index may be outside the array | Check it, or bound it with an invariant |
+| `divisor` | May divide by zero | Handle zero first |
+| `type` | The value may be null, undefined or another type | Test for it first |
+| `decreases` | The loop or recursion may not end | Choose a measure that falls every time and never goes below 0 |
+| `alias` | A changed argument is also passed as another argument | Pass a copy |
+| `length` | An array could get an invalid length | Bound the number of items |
+| `throw` | A `throw` can be reached | Rule the case out |
+| `override` | A method breaks the contract of the one it replaces | Accept as much and promise as much |
+| `trivial` | The postconditions hold whatever is returned | Say what the result is |
+| `vacuous` | No input meets `requires` | Fix the contradiction |
+
+Read `concrete` before trusting a counterexample:
+
+- `true`: a real call with these values breaks the goal. The code is wrong.
+- `false`: the values passed through a loop or a call that is known only by its contract. The code may be right and an invariant missing.
+
+If `status` is `unknown`, the solver ran out of time. Add `assert(…)` steps that lead to the fact, one small step each.
+
+If a function is `unsupported`, `error.message` says which construct to replace.
+
+## Changing arrays and objects
+
+List what a function changes in `modifies(…)`, and use `old(…)` for values from before the call.
+
+```ts
+export const clear = (xs: int[]): void => {
+  total();
+  modifies(xs);
+  ensures(() => xs.length === old(xs).length);
+  ensures(() => forall(0, xs.length, (i) => xs[i]! === 0));
+  for (let i = 0; i < xs.length; i++) {
+    invariant(0 <= i && i <= xs.length);
+    invariant(forall(0, i, (k) => xs[k]! === 0));
+    decreases(xs.length - i);
+    xs[i] = 0;
+  }
+};
+```
+
+Say what stays the same as well as what changes: callers know nothing about a changed array beyond the `ensures`. Mark a function `fresh()` when it returns a new array or object, so that callers may change the result.
+
+The JSON format is described in [json.md](json.md).
