@@ -4,7 +4,7 @@ Contracts for TypeScript, checked by proof: a verifier built on the TypeScript c
 
 You say what a function needs and what it promises. `tsproof` proves the promise for every allowed input, or shows you an input that breaks it.
 
-[Documentation](https://probita-ai.github.io/tsproof/) · [Guide for AI agents](docs/agents.md) · [JSON format](docs/json.md)
+[Documentation](https://probita-ai.github.io/tsproof/) · [Guide for AI agents](docs/agents.md) · [JSON format](docs/json.md) · [Roadmap](docs/roadmap.md)
 
 > **Status: early (0.2).** It covers a subset of TypeScript and has not been independently reviewed. Anything outside the subset is refused, not guessed at.
 
@@ -165,7 +165,7 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `break`, `continue`, and assignment to variables, array items and fields.
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, and `includes`, `startsWith`, `endsWith`, `indexOf`, `charAt` and `slice` on strings.
 
-Not supported, and reported as an error if used in a verified function: arrays of objects or of arrays, putting a different array or object into an existing object's field, closures, async code, generics, destructuring, optional chaining, exceptions used for control flow, bitwise operators, and calls to functions with no contract.
+Not supported, and reported as an error if used in a verified function: arrays of objects or of arrays, putting a different array or object into an existing object's field, closures, async code, generics, destructuring, optional chaining, exceptions used for control flow, bitwise operators, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
 
 ## What a pass relies on
 

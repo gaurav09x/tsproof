@@ -37,6 +37,16 @@ const CONTRACTS: [string, string][] = [
   ["assume(p), trusted()", "Accept a fact, or a whole function, without proof. Always listed in the report."],
 ];
 
+/** docs/roadmap.md as HTML. It holds only headings, a paragraph and one-line items, so nothing more is handled. */
+const roadmap = (): string => {
+  const inline = (t: string): string => prose(t).replace(/\[([^\]]+)\]\((https:[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  return fs.readFileSync(path.join(root, "docs/roadmap.md"), "utf8").trim().split("\n\n").slice(1).map((block) => {
+    if (block.startsWith("## ")) return `<h3>${inline(block.slice(3))}</h3>`;
+    if (block.startsWith("- ")) return `<ul>${block.split("\n").map((l) => `<li>${inline(l.slice(2))}</li>`).join("")}</ul>`;
+    return `<p>${inline(block)}</p>`;
+  }).join("\n");
+};
+
 export const page = (): string => {
   const all = groups();
   const count = all.flatMap((g) => g.entries).filter((e) => !e.definition).length;
@@ -78,6 +88,9 @@ article{border-top:1px solid var(--line);padding:20px 0}
 h3{margin:0;font-size:16px}
 h3 a{text-decoration:none}
 h3 code{font-size:16px}
+#roadmap h3{margin:24px 0 8px;font-size:18px}
+#roadmap ul{margin:0;padding-left:20px}
+#roadmap li{margin:6px 0}
 h4{margin:14px 0 4px;font-size:15px}
 article ul{margin:0;padding-left:20px}
 .src{color:var(--soft);font-size:14px}
@@ -110,7 +123,7 @@ dd{margin:0}
 <input id="find" type="search" placeholder="Search functions" aria-label="Search functions" autocomplete="off">
 <p id="none" role="status" hidden>No function matches.</p>
 <div>
-<b>Guide</b><a href="#start">Get started</a><a href="#contracts">Contracts</a><a href="#library">Use the library</a>
+<b>Guide</b><a href="#start">Get started</a><a href="#contracts">Contracts</a><a href="#library">Use the library</a><a href="#roadmap">Roadmap</a>
 ${all.map((g) => `<section><b>${g.title}</b>${g.entries.map((e) => `<a href="#${e.name}" data-for="${e.name}">${e.name}</a>`).join("")}</section>`).join("\n")}
 </div>
 </nav>
@@ -136,6 +149,10 @@ import { clamp, sum } from "tsproof/std";</pre>
 <p>To try them here, open your browser’s console and call, for example, <code>std.sum([3, 4, 5])</code>.</p>
 </section>
 ${all.map((g) => `<section class="group"><h2 id="group-${g.id}">${g.title}</h2><p><code>import { … } from "tsproof/std/${g.id}"</code></p>${g.entries.map(item(g.id)).join("")}</section>`).join("\n")}
+<section id="roadmap">
+<h2>Roadmap</h2>
+${roadmap()}
+</section>
 </main>
 </div>
 <script>
@@ -151,7 +168,7 @@ ${all.map((g) => `<section class="group"><h2 id="group-${g.id}">${g.title}</h2><
       if (!a.hidden) shown++;
     }
     for (const s of document.querySelectorAll(".group, nav section")) s.hidden = !s.querySelector("article:not([hidden]), a:not([hidden])[data-for]");
-    for (const id of ["start", "contracts", "library"]) document.getElementById(id).hidden = words.length > 0;
+    for (const id of ["start", "contracts", "library", "roadmap"]) document.getElementById(id).hidden = words.length > 0;
     none.hidden = shown > 0;
   };
   find.addEventListener("input", filter);

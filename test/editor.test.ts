@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -35,5 +36,6 @@ test("the docs site covers the library and has no broken links inside it", () =>
   const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!));
   assert.equal(ids.size, [...html.matchAll(/ id="/g)].length);
   for (const [, to] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.has(to!), to);
+  assert.equal([...html.matchAll(/<li><a href="[^"]+\/issues\/\d+">/g)].length, fs.readFileSync(path.join(import.meta.dirname, "../docs/roadmap.md"), "utf8").match(/^- /gm)!.length);
   for (const name of ["clamp", "sum", "sortedIndex", "countTo"]) assert.ok(ids.has(name));
 });
