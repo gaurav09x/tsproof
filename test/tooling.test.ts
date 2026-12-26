@@ -45,6 +45,7 @@ export const use = (): int => { total(); return hidden(1); };`, async (dir, file
   const { written, skipped } = writeTests(r, out);
   assert.deepEqual(written.map((f) => path.basename(f).split(".")[1]).sort(), ["arr", "change", "max", "nan", "rec", "text", "zero"]);
   assert.deepEqual(skipped.map((s) => s.name).sort(), ["hidden", "viaSpec"]);
+  assert.match(fs.readFileSync(written.find((f) => f.includes(".max."))!, "utf8"), /^test\("max: r >= a && r >= b, for a = -?\d+, b = -?\d+", /m);
   const run = (): { pass: number; fail: number } => {
     const t = spawnSync(process.execPath, ["--test", "--test-reporter=tap", ...written], { encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } }).stdout;
     return { pass: Number(/^# pass (\d+)/m.exec(t)?.[1]), fail: Number(/^# fail (\d+)/m.exec(t)?.[1]) };

@@ -13,6 +13,7 @@ const FAILED: Record<string, string> = {
   length: "Bound the number of items added, for example with an invariant that ties the length to the loop position.",
   throw: "Handle this case without throwing, or show that it cannot happen. Use requires only if every caller can promise it.",
   override: "A method that replaces another must accept every call the original accepts and promise at least as much.",
+  trivial: "Say what the result is, for example how it relates to the inputs.",
   vacuous: "Fix the requires clauses: no input satisfies all of them.",
 };
 

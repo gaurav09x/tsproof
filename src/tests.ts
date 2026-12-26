@@ -104,8 +104,10 @@ const testFor = (p: Project, fn: Fn, g: GoalReport): Test | string => {
   // Types such as int or a local interface may not be importable, so the inputs are left to inference where possible.
   const inputs = g.inputs.map((x) => `  const ${x.label}: Parameters<typeof ${fn.name}>[${fn.params.findIndex((q) => q.name === x.label)}] = ${x.source}; // ${type(x.label).replace(/\s+/g, " ")}`);
   const result = clause.parameters[0]?.name.getText();
+  const values = g.inputs.map((x) => `${x.label} = ${g.counterexample?.find((c) => c.label === x.label)?.value ?? x.source}`).join(", ");
+  const title = `${fn.name}: ${g.message.replace(/\s+/g, " ")}${values && `, for ${values.length > 120 ? `${values.slice(0, 119)}…` : values}`}`;
   const code = [
-    `test(${JSON.stringify(`${fn.name}: ${g.message.replace(/\s+/g, " ")}`)}, () => {`, ...inputs,
+    `test(${JSON.stringify(title)}, () => {`, ...inputs,
     ...before.map((b) => `  const ${b} = structuredClone(${b.replace(/Before$/, "")});`),
     `  ${result ? `const ${result} = ` : ""}${fn.name}(${fn.params.map((x) => x.name).join(", ")});`,
     `  assert.ok(${text});`, "});",
