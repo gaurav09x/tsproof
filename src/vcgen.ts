@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { type Fn, type Project, contractName, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  type Scalar, type Sort, type Val, MAX_SAFE, Unsupported, inRange, showSort, smtDouble, smtInt, smtScalar,
+  type Scalar, type Sort, type Val, MAX_SAFE, Unsupported, and, inRange, showSort, smtDouble, smtInt, smtScalar,
 } from "./values.ts";
 
 export interface Obligation {
@@ -255,7 +255,12 @@ export class Exec {
     this.outcomes = outcomes;
     for (const o of outcomes) {
       if (o.how === "next") {
-        if (fn.ret.k !== "void") this.prove("return", "every path returns a value", fn.node, "false", o.st);
+        if (fn.ret.k !== "void") {
+          // The goal above already fails this path; there is no result to state postconditions about.
+          this.prove("return", "every path returns a value", fn.node, "false", o.st);
+          o.val = { k: "void" };
+          continue;
+        }
         o.val = { k: "void" };
       }
       for (const e of fn.ensures) {
@@ -465,6 +470,15 @@ export class Exec {
     return this.arith(op, this.eval(e.left, st, m), this.eval(e.right, st, m), e, st, m);
   }
 
+  /** Strict equality between two values, at one sort. */
+  equal(a0: Val, b0: Val, at: ts.Node): string {
+    const [a, b] = this.unify(a0, b0, at);
+    if (a.k === "record" || a.k === "array" || a.k === "void" || b.k === "record" || b.k === "array" || b.k === "void") {
+      throw new Unsupported(at, `'===' on ${showSort(a)} compares identity, which is not modelled; compare fields instead`);
+    }
+    return `(${a.k === "number" ? "fp.eq" : "="} ${a.t} ${b.t})`;
+  }
+
   arith(op: ts.SyntaxKind, a0: Val, b0: Val, at: ts.Node, st: State, m: Mode): Val {
     const text = ts.tokenToString(op) ?? "operator";
     let [a, b] = this.unify(a0, b0, at);
@@ -473,10 +487,7 @@ export class Exec {
       b = this.coerce(b, { k: "number" }, at);
     }
     if (op === K.EqualsEqualsEqualsToken || op === K.ExclamationEqualsEqualsToken) {
-      if (a.k === "record" || a.k === "array" || a.k === "void" || b.k === "record" || b.k === "array" || b.k === "void") {
-        throw new Unsupported(at, `'${text}' on ${showSort(a)} compares identity, which is not modelled; compare fields instead`);
-      }
-      const eq = `(${a.k === "number" ? "fp.eq" : "="} ${a.t} ${b.t})`;
+      const eq = this.equal(a, b, at);
       return { k: "bool", t: op === K.EqualsEqualsEqualsToken ? eq : `(not ${eq})` };
     }
     if (a.k === "int" && b.k === "int") {
@@ -726,6 +737,8 @@ export class Exec {
     if (ts.isBreakStatement(s) && !s.label) return [{ how: "break", st }];
     if (ts.isContinueStatement(s) && !s.label) return [{ how: "continue", st }];
     if (ts.isWhileStatement(s)) return this.loop(s, s.expression, undefined, st);
+    if (ts.isForOfStatement(s)) return this.forOf(s, st);
+    if (ts.isSwitchStatement(s)) return this.switchStmt(s, st);
     if (ts.isForStatement(s)) {
       if (s.initializer) {
         if (ts.isVariableDeclarationList(s.initializer)) this.declare(s.initializer, st);
@@ -797,17 +810,10 @@ export class Exec {
     for (const i of invariants) this.prove("invariant", `holds on entry: ${i.getText()}`, i, this.bool(i, st, CONTRACT), st);
 
     // Forget everything the loop may change, then keep only what the invariants say.
-    const changed = new Set<ts.Symbol>();
-    const visit = (n: ts.Node): void => {
-      let t: ts.Expression | undefined;
-      if (ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) t = n.operand;
-      else if (ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment) t = n.left;
-      if (t && ts.isIdentifier(strip(t))) changed.add(resolveSymbol(this.checker, strip(t))!);
-      ts.forEachChild(n, visit);
-    };
-    visit(s.statement);
-    if (cond) visit(cond);
-    if (inc) visit(inc);
+    const nodes: ts.Node[] = [s.statement];
+    if (cond) nodes.push(cond);
+    if (inc) nodes.push(inc);
+    const changed = this.assignedIn(nodes);
     const head = fork(st);
     head.summarized = true;
     for (const [sym, v] of st.env) if (changed.has(sym)) head.env.set(sym, this.freshVal(this.sortOfVal(v), sym.name, head));
@@ -832,6 +838,177 @@ export class Exec {
           this.prove("decreases", `loop measure falls: ${measure.getText()}`, measure, `(and (<= 0 ${before}) (< ${after} ${before}))`, o.st);
         }
       }
+    }
+    return out;
+  }
+
+  /** Local variables that these nodes may assign to. */
+  assignedIn(nodes: ts.Node[]): Set<ts.Symbol> {
+    const out = new Set<ts.Symbol>();
+    const visit = (n: ts.Node): void => {
+      let t: ts.Expression | undefined;
+      if (ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) t = n.operand;
+      else if (ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment) t = n.left;
+      if (t && ts.isIdentifier(strip(t))) out.add(resolveSymbol(this.checker, strip(t))!);
+      ts.forEachChild(n, visit);
+    };
+    for (const n of nodes) visit(n);
+    return out;
+  }
+
+  /**
+   * `for (const x of xs)` walks the elements of an array.
+   * `for (const [i, x] of xs.entries())` also names the position, so invariants and decreases can use `i`.
+   */
+  forOf(s: ts.ForOfStatement, st: State): Outcome[] {
+    if (s.awaitModifier) throw new Unsupported(s, "for await is not supported");
+    const init = s.initializer;
+    if (!ts.isVariableDeclarationList(init) || !(init.flags & ts.NodeFlags.BlockScoped)) {
+      throw new Unsupported(s.initializer, "for...of needs const or let: for (const x of xs)");
+    }
+    if (init.declarations.length !== 1) throw new Unsupported(s.initializer, "for...of takes one variable");
+    const decl = init.declarations[0]!;
+    if (decl.initializer) throw new Unsupported(decl, "the loop variable of for...of has no initial value");
+
+    const ex = strip(s.expression);
+    let isEntries = false;
+    let iterable: ts.Expression = s.expression;
+    if (ts.isCallExpression(ex) && ts.isPropertyAccessExpression(ex.expression)
+      && ex.expression.name.text === "entries" && ex.arguments.length === 0) {
+      isEntries = true;
+      iterable = ex.expression.expression;
+    }
+    const arr = this.eval(iterable, st, CODE);
+    if (arr.k !== "array") throw new Unsupported(s.expression, `for...of only supports arrays, found ${showSort(arr)}`);
+
+    let idxSym: ts.Symbol | undefined;
+    let elemSym: ts.Symbol;
+    if (ts.isArrayBindingPattern(decl.name)) {
+      if (!isEntries) {
+        throw new Unsupported(decl.name, "destructuring in for...of is only supported with xs.entries(): for (const [i, x] of xs.entries())");
+      }
+      const els = decl.name.elements;
+      const [iEl, xEl] = els;
+      if (els.length !== 2 || !iEl || !xEl || !ts.isBindingElement(iEl) || !ts.isBindingElement(xEl)
+        || !ts.isIdentifier(iEl.name) || !ts.isIdentifier(xEl.name)
+        || iEl.dotDotDotToken || xEl.dotDotDotToken || iEl.initializer || xEl.initializer) {
+        throw new Unsupported(decl.name, "write for (const [i, x] of xs.entries())");
+      }
+      idxSym = this.checker.getSymbolAtLocation(iEl.name)!;
+      elemSym = this.checker.getSymbolAtLocation(xEl.name)!;
+    } else if (ts.isIdentifier(decl.name)) {
+      if (isEntries) throw new Unsupported(decl.name, "xs.entries() gives [index, element]; write for (const [i, x] of xs.entries())");
+      elemSym = this.checker.getSymbolAtLocation(decl.name)!;
+    } else {
+      throw new Unsupported(decl.name, "the loop variable of for...of must be a plain name");
+    }
+
+    const stmts = ts.isBlock(s.statement) ? [...s.statement.statements] : [s.statement];
+    const invariants: ts.Expression[] = [];
+    let measure: ts.Expression | undefined;
+    while (stmts[0] && ts.isExpressionStatement(stmts[0])) {
+      const c = contractName(this.checker, stmts[0].expression);
+      if (c !== "invariant" && c !== "decreases") break;
+      const arg = (stmts[0].expression as ts.CallExpression).arguments[0]!;
+      if (c === "invariant") invariants.push(arg);
+      else if (measure) throw new Unsupported(arg, "only one decreases clause is allowed");
+      else measure = arg;
+      stmts.shift();
+    }
+    if (this.fn.total && !measure) throw new Unsupported(s, "a loop in a total() function needs decreases(...)");
+
+    const { t, len, elem } = arr;
+    const bind = (to: State, idx: string): void => {
+      if (idxSym) to.env.set(idxSym, { k: "int", t: idx });
+      const at = `(select ${t} ${idx})`;
+      to.env.set(elemSym, { k: elem, t: at });
+      if (elem === "int") to.facts.push(inRange(at));
+    };
+
+    const entry = fork(st);
+    bind(entry, "0");
+    for (const i of invariants) this.prove("invariant", `holds on entry: ${i.getText()}`, i, this.bool(i, entry, CONTRACT), entry);
+
+    const changed = this.assignedIn([s.statement]);
+    const head = fork(st);
+    head.summarized = true;
+    for (const [sym, v] of st.env) {
+      if (changed.has(sym) && sym !== elemSym && sym !== idxSym) head.env.set(sym, this.freshVal(this.sortOfVal(v), sym.name, head));
+    }
+    const idx = this.g.fresh("i");
+    this.out.decls.set(idx, "Int");
+    head.facts.push(inRange(idx));
+    head.facts.push(`(<= 0 ${idx})`);
+    head.facts.push(`(<= ${idx} ${len})`);
+    bind(head, idx);
+    for (const i of invariants) head.facts.push(this.bool(i, head, CONTRACT));
+
+    const exit = fork(head);
+    exit.facts.push(`(not (< ${idx} ${len}))`);
+    const body = fork(head);
+    body.facts.push(`(< ${idx} ${len})`);
+    const before = measure && this.int(measure, body, CONTRACT);
+
+    const out: Outcome[] = [{ how: "next", st: exit }];
+    for (const o of this.block(stmts, body)) {
+      if (o.how === "return") { out.push(o); continue; }
+      if (o.how === "break") { out.push({ how: "next", st: o.st }); continue; }
+      // "next" or "continue": the next pass sees the following position.
+      const after = fork(o.st);
+      bind(after, `(+ ${idx} 1)`);
+      for (const i of invariants) this.prove("invariant", `kept by each iteration: ${i.getText()}`, i, this.bool(i, after, CONTRACT), after);
+      if (measure) {
+        const next = this.int(measure, after, CONTRACT);
+        this.prove("decreases", `loop measure falls: ${measure.getText()}`, measure, `(and (<= 0 ${before}) (< ${next} ${before}))`, after);
+      }
+    }
+    return out;
+  }
+
+  /** `switch` compares the discriminant with each case in turn and falls through until a break. */
+  switchStmt(s: ts.SwitchStatement, st: State): Outcome[] {
+    const disc = this.eval(s.expression, st, CODE);
+    const clauses = [...s.caseBlock.clauses];
+    const out: Outcome[] = [];
+    const run = (from: number, entry: State): void => {
+      let live: State[] = [entry];
+      const broken: State[] = [];
+      for (let j = from; j < clauses.length && live.length > 0; j++) {
+        const next: State[] = [];
+        for (const l of live) {
+          for (const o of this.block(clauses[j]!.statements, l)) {
+            if (o.how === "next") next.push(o.st); // fall through to the next clause
+            else if (o.how === "break") broken.push(o.st); // leave the switch
+            else out.push(o); // return or continue passes through
+          }
+        }
+        live = next;
+      }
+      for (const l of [...broken, ...live]) out.push({ how: "next", st: l });
+    };
+    const fails: string[] = [];
+    let defaultIndex = -1;
+    for (let i = 0; i < clauses.length; i++) {
+      const c = clauses[i]!;
+      if (ts.isDefaultClause(c)) { defaultIndex = i; continue; }
+      const probe = fork(st);
+      for (const f of fails) probe.facts.push(f);
+      const eq = this.equal(disc, this.eval(c.expression, probe, CODE), c.expression);
+      const entry = fork(st);
+      entry.facts.push(and([...fails, eq]));
+      run(i, entry);
+      fails.push(`(not ${eq})`);
+    }
+    if (defaultIndex >= 0) {
+      const entry = fork(st);
+      entry.facts.push(and(fails));
+      run(defaultIndex, entry);
+    } else if (fails.length) {
+      const exit = fork(st);
+      exit.facts.push(and(fails));
+      out.push({ how: "next", st: exit });
+    } else {
+      out.push({ how: "next", st });
     }
     return out;
   }

@@ -91,7 +91,7 @@ Three things a passing proof does not tell you:
 
 ## What is supported
 
-Top-level functions over `int`, `number`, `boolean`, arrays of those, and plain records; `let`/`const`, `if`, `while`, `for`, `break`, `continue`, recursion, calls to other functions with contracts, and a few `Math` and `Number` functions.
+Top-level functions over `int`, `number`, `boolean`, arrays of those, and plain records; `let`/`const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `break`, `continue`, recursion, calls to other functions with contracts, and a few `Math` and `Number` functions. In `for (const x of xs)` the invariants can mention `x`; to name the position, write `for (const [i, x] of xs.entries())`, where `i` is the index and can appear in invariants and `decreases`.
 
 Not supported, and reported as an error if used in a verified function: changing objects or arrays, strings, classes, closures, async code, generics, unions, optional fields, bitwise operators, and calls to functions with no contract.
 

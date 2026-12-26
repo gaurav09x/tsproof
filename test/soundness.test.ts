@@ -36,6 +36,10 @@ const wrong: Record<string, [source: string, expect: string]> = {
   "shadowed variable": [`export function f(a: int): int { ensures((r) => r === 1); const x = 0; { const x = 1; } return x; }`, "ensures"],
   "reassigned parameter": [`export function f(a: int): int { requires(a < 9); ensures((r) => r === a); a++; return a; }`, "ensures"],
   "wrong field": [`interface P { x: int; y: int } export function f(p: P): P { ensures((r) => r.x === p.x); return { ...p, x: p.y }; }`, "ensures"],
+  "switch shares a body across labels": [`export function f(n: int): int { ensures((r) => r === 1); let k = 0; switch (n) { case 0: case 1: k = 2; break; default: k = 1; } return k; }`, "ensures"],
+  "switch misses the default": [`export function f(n: int): int { ensures((r) => r === n); let k = 0; switch (n) { case 0: k = 1; break; default: k = 0; } return k; }`, "ensures"],
+  "for...of keeps a later element": [`export function f(xs: readonly int[]): int { requires(xs.length > 0); ensures((r) => r === xs[0]!); let s = 0; for (const x of xs) { invariant(true); s = x; } return s; }`, "ensures"],
+  "for...of skips the empty case": [`export function f(xs: readonly int[]): int { total(); ensures((r) => r === xs.length); let last = -1; for (const [i, x] of xs.entries()) { invariant(i >= 0 && i <= xs.length); decreases(xs.length - i); last = i; } return last; }`, "ensures"],
 };
 for (const [name, [source, kind]] of Object.entries(wrong)) {
   test(`rejects: ${name}`, async () => {
@@ -66,6 +70,8 @@ const outside: Record<string, string> = {
   "spec called from code": `function s(n: int): int { spec(); return n + 1; } export function f(n: int): int { total(); return s(n); }`,
   "spec with no measure": `function s(n: int): int { spec(); return s(n) + 1; } export function f(): int { ensures((r) => s(0) === 1); return 0; }`,
   "bitwise operator": `export function f(n: int): int { total(); return n | 0; }`,
+  "total for...of loop with no measure": `export function f(xs: readonly int[]): int { total(); let s = 0; for (const x of xs) { invariant(true); s = s + x; } return s; }`,
+  "xs.entries() without destructuring": `export function f(xs: readonly int[]): int { total(); let n = 0; for (const e of xs.entries()) { invariant(true); n = 1; } return n; }`,
   "same names, wrong library": `export function f(a: int): int { T.total(); T.ensures((r) => r > a); return eval("a"); }`,
 };
 for (const [name, source] of Object.entries(outside)) {
