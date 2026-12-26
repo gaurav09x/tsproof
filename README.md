@@ -57,10 +57,11 @@ Contracts are ordinary function calls at the top of a top-level function, so you
 | `requires(p)` | Callers must prove `p`. The body may rely on it. |
 | `ensures((r) => p)` | `p` holds for the returned value `r`. |
 | `total()` | The function always terminates. |
-| `decreases(n)` | An integer that never goes below 0 and falls on each loop pass or recursive call. |
+| `decreases(n)` | An integer that never goes below 0 and falls on each loop pass or recursive call. Not needed for `for...of`. |
 | `invariant(p)` | Holds every time a loop condition is evaluated. Goes first in the loop body. |
 | `assert(p)` | Prove `p` here, then use it. |
 | `spec()` | A proof-only function that contracts can call. |
+| `index()` | Position of the current item in a `for...of` loop. In an `invariant`, the number of items already handled. |
 | `forall(lo, hi, (i) => p)`, `exists(…)`, `implies(p, q)` | For use inside contracts. |
 | `assume(p)`, `trusted()` | Accept a fact, or a whole function, without proof. Always listed in the report. |
 
@@ -72,6 +73,21 @@ Without `total()`, a postcondition means "if this returns, then…".
 - `int` is an integer that doubles hold exactly. Every `+`, `-` and `*` must be proved to stay within ±(2^53 - 1), and divisors must be proved non-zero. Divide with `Math.floor(a / b)`, `Math.trunc` or `Math.ceil`.
 
 The two don't mix, apart from literals. Inside contracts, `int` arithmetic is exact and unbounded.
+
+## Proved utilities
+
+`tsproof/std` has 26 small functions for integers and integer arrays. Each one is proved to do what its contract says, for every allowed input.
+
+```ts
+import { clamp, indexOf, sortedIndex, sum } from "tsproof/std";
+
+sum([3, 4, 5]); // 12
+sortedIndex([10, 20, 30], 25); // 2
+```
+
+They run as plain JavaScript and load nothing else, and you can use them with or without contracts of your own. In a verified function, you can rely on everything they promise. Import from `tsproof/std/int`, `/array` or `/sorted` if you prefer a single group.
+
+[See every function and its contract](std/README.md). What a function `requires` is proved for verified callers but not checked at run time.
 
 ## Beyond proving
 
@@ -91,7 +107,7 @@ Three things a passing proof does not tell you:
 
 ## What is supported
 
-Top-level functions over `int`, `number`, `boolean`, arrays of those, and plain records; `let`/`const`, `if`, `while`, `for`, `break`, `continue`, recursion, calls to other functions with contracts, and a few `Math` and `Number` functions.
+Top-level functions over `int`, `number`, `boolean`, arrays of those, and plain records; `let`/`const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `break`, `continue`, recursion, calls to other functions with contracts, and a few `Math` and `Number` functions.
 
 Not supported, and reported as an error if used in a verified function: changing objects or arrays, strings, classes, closures, async code, generics, unions, optional fields, bitwise operators, and calls to functions with no contract.
 

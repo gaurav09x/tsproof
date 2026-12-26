@@ -24,7 +24,7 @@ export const audit = async (report: Report, timeout: number): Promise<AuditRepor
   const gen = new Generator(project);
   const out: AuditReport[] = [];
   for (const fn of project.fns.values()) {
-    if (fn.spec || fn.trusted) continue;
+    if (fn.spec || fn.trusted || fn.library) continue;
     const r: AuditReport = { ...locate(fn.node), name: fn.name, tried: 0, caught: 0, equivalent: 0, survivors: [] };
     out.push(r);
     for (const m of mutations(project, fn)) {

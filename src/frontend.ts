@@ -18,6 +18,8 @@ export interface Fn {
   spec: boolean;
   trusted: boolean;
   body: ts.Statement[];
+  /** From tsproof/std, which was proved when this package was built. Its contract is used, not re-proved. */
+  library: boolean;
   /** Set when the signature or contract header is outside the subset. */
   error?: Unsupported;
 }
@@ -67,9 +69,14 @@ export const compilerOptions = (from: string): ts.CompilerOptions => {
     ...options, strict: true, strictNullChecks: true, noImplicitAny: true, noImplicitReturns: true,
     noEmit: true, skipLibCheck: true, allowImportingTsExtensions: true, rewriteRelativeImportExtensions: false,
     composite: false, incremental: false, declaration: false, declarationMap: false, emitDeclarationOnly: false,
-    noUnusedLocals: false, noUnusedParameters: false, rootDir: undefined, tsBuildInfoFile: undefined,
+    // Style rules. Fall-through in particular is modelled exactly, so it needs no ban.
+    noFallthroughCasesInSwitch: false, noUnusedLocals: false, noUnusedParameters: false, rootDir: undefined, tsBuildInfoFile: undefined,
   };
 };
+
+const PACKAGE = path.join(import.meta.dirname, "..");
+const STD = path.join(PACKAGE, "std") + path.sep;
+const inStd = (file: string): boolean => path.resolve(file).startsWith(STD);
 
 const contractFiles = new Map<string, boolean>();
 const isContractFile = (file: string): boolean => {
@@ -167,19 +174,29 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
     host.fileExists = (f) => { const t = sources.read(f); return t === undefined ? fileExists(f) : t !== null; };
     host.getSourceFile = (f, target) => { const t = host.readFile(f); return t === undefined ? undefined : ts.createSourceFile(f, t, target, true); };
   }
+  // Users' compilers see plain declarations for tsproof/std. The verifier needs the contracts, so it reads the source.
+  const cache = ts.createModuleResolutionCache(process.cwd(), (f) => f, options);
+  host.resolveModuleNameLiterals = (names, from, redirect, opts, file) => names.map((n) => {
+    const std = /^tsproof\/std(?:\/(int|array|sorted))?$/.exec(n.text);
+    if (std) return { resolvedModule: { resolvedFileName: `${STD}${std[1] ?? "index"}.ts`, extension: ts.Extension.Ts, isExternalLibraryImport: false } };
+    return ts.resolveModuleName(n.text, from, opts, host, cache, redirect, ts.getModeForUsageLocation(file, n, opts));
+  });
   const program = ts.createProgram(roots, options, host);
+  const checkingStd = roots.some(inStd);
+  const isLibrary = (f: ts.SourceFile): boolean => !checkingStd && inStd(f.fileName);
   const checker = program.getTypeChecker();
   // Imported files are included: their contracts are used, so they must be proved too.
-  const files = program.getSourceFiles().filter(
-    (f) => !f.isDeclarationFile && !program.isSourceFileFromExternalLibrary(f) && !isContractFile(f.fileName),
+  const readable = program.getSourceFiles().filter(
+    (f) => !f.isDeclarationFile && (inStd(f.fileName) || !program.isSourceFileFromExternalLibrary(f)) && !isContractFile(f.fileName),
   );
+  const files = readable.filter((f) => !isLibrary(f));
   const tsErrors = ts.getPreEmitDiagnostics(program).filter((d) => d.category === ts.DiagnosticCategory.Error);
   const fns = new Map<ts.Symbol, Fn>();
   const stray: ts.CallExpression[] = [];
   const unchecked: string[] = [];
   let id = 0;
 
-  for (const file of files) {
+  for (const file of readable) {
     const owned = new Set<ts.Node>();
     const add = (node: Fn["node"], name: ts.Identifier): void => {
       const statements = node.body && ts.isBlock(node.body) ? node.body.statements : [];
@@ -189,13 +206,13 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
         if (!c || !HEADER.has(c)) break;
         headers.push({ name: c, call: (st as ts.ExpressionStatement).expression as ts.CallExpression });
       }
-      if (headers.length === 0) { unchecked.push(name.text); return; }
+      if (headers.length === 0) { if (!isLibrary(file)) unchecked.push(name.text); return; }
       owned.add(node);
       const symbol = checker.getSymbolAtLocation(name)!;
       const has = (n: string): boolean => headers.some((h) => h.name === n);
       const fn: Fn = {
         id: id++, name: name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [],
-        total: has("total"), spec: has("spec"), trusted: has("trusted"), body: statements.slice(headers.length),
+        total: has("total"), spec: has("spec"), trusted: has("trusted"), library: isLibrary(file), body: statements.slice(headers.length),
       };
       fns.set(symbol, fn);
       try {

@@ -30,11 +30,17 @@ export interface FnGoals {
 
 export interface SpecDef { fn: Fn; name: string; declare: string; define: string }
 
-export interface State { env: Map<ts.Symbol, Val>; facts: string[]; summarized: boolean }
+export interface State {
+  env: Map<ts.Symbol, Val>;
+  facts: string[];
+  summarized: boolean;
+  /** Position in the innermost enclosing for...of, for `index()`. */
+  index?: string;
+}
 interface Outcome { how: "next" | "return" | "break" | "continue"; st: State; val?: Val; node?: ts.Node }
 
 const MAX_PATHS = 1000;
-const fork = (s: State): State => ({ env: new Map(s.env), facts: [...s.facts], summarized: s.summarized });
+const fork = (s: State): State => ({ env: new Map(s.env), facts: [...s.facts], summarized: s.summarized, index: s.index });
 const K = ts.SyntaxKind;
 const COMPOUND = new Map<ts.SyntaxKind, ts.SyntaxKind>([
   [K.PlusEqualsToken, K.PlusToken], [K.MinusEqualsToken, K.MinusToken], [K.AsteriskEqualsToken, K.AsteriskToken],
@@ -262,7 +268,7 @@ export class Exec {
         const env = new Map(this.entry);
         const r = e.parameters[0];
         if (r) env.set(this.checker.getSymbolAtLocation(r.name)!, o.val!);
-        const s: State = { ...o.st, env };
+        const s: State = { ...o.st, env, index: undefined };
         const goal = this.bool(e.body as ts.Expression, s, CONTRACT);
         this.prove("ensures", e.body.getText(), e.body, goal, s, o.node, [{ label: "result", val: o.val! }]);
       }
@@ -287,6 +293,7 @@ export class Exec {
       if (before === val) continue;
       if (extra.length === 0 || before) show.push({ label: before ? `${s.name} (now)` : s.name, val });
     }
+    if (st.index !== undefined) show.push({ label: "index()", val: { k: "int", t: st.index } });
     this.out.obligations.push({ kind, message, node, goal, facts: [...st.facts], show: [...show, ...extra], summarized: st.summarized, via });
     st.facts.push(goal);
   }
@@ -568,7 +575,7 @@ export class Exec {
     }
     if (m.contract) throw new Unsupported(e, `contracts may only call spec functions, and '${callee.name}' is not one`);
 
-    const cs: State = { ...st, env };
+    const cs: State = { ...st, env, index: undefined };
     for (const r of callee.requires) {
       const goal = this.bool(r, cs, CONTRACT);
       this.prove("precondition", `${callee.name} requires ${r.getText()}`, e, goal, { ...st, facts: st.facts });
@@ -597,13 +604,17 @@ export class Exec {
       throw new Unsupported(at, `recursion needs decreases(...) in '${(this.fn.decreases ? callee : this.fn).name}'`);
     }
     const mode: Mode = this.fn.spec ? { contract: true, quant: false, specBody: true } : CONTRACT;
-    const before = this.entryMeasure ?? this.int(this.fn.decreases, { ...st, env: this.entry }, mode);
-    const after = this.int(callee.decreases, { ...st, env }, mode);
+    const before = this.entryMeasure ?? this.int(this.fn.decreases, { ...st, env: this.entry, index: undefined }, mode);
+    const after = this.int(callee.decreases, { ...st, env, index: undefined }, mode);
     this.prove("decreases", `recursion measure falls: ${callee.decreases.getText()}`, at, `(and (<= 0 ${before}) (< ${after} ${before}))`, st);
   }
 
   contractCall(name: string, e: ts.CallExpression, st: State, m: Mode): Val {
     if (!m.contract) throw new Unsupported(e, `${name}(...) is not allowed here`);
+    if (name === "index") {
+      if (st.index === undefined) throw new Unsupported(e, "index() is only for contracts inside a for...of loop");
+      return { k: "int", t: st.index };
+    }
     if (name === "implies") {
       const a = this.bool(e.arguments[0]!, st, m);
       const b = this.under(a, st, (s) => this.bool(e.arguments[1]!, s, m));
@@ -733,6 +744,8 @@ export class Exec {
       }
       return this.loop(s, s.condition, s.incrementor, st);
     }
+    if (ts.isForOfStatement(s)) return this.forOf(s, st);
+    if (ts.isSwitchStatement(s)) return this.switch(s, st);
     throw new Unsupported(s, `${K[s.kind]} is not in the verified subset`);
   }
 
@@ -779,7 +792,45 @@ export class Exec {
     st.env.set(s, this.coerce(v, this.sortOfVal(old), t));
   }
 
-  loop(s: ts.WhileStatement | ts.ForStatement, cond: ts.Expression | undefined, inc: ts.Expression | undefined, st: State): Outcome[] {
+  /** Cases are tried in order; a match runs from there to the end, falling through until a break. */
+  switch(s: ts.SwitchStatement, st: State): Outcome[] {
+    const { clauses } = s.caseBlock;
+    const subject = this.eval(s.expression, st, CODE);
+    const runFrom = (i: number, from: State): Outcome[] =>
+      this.block(clauses.slice(i).flatMap((c) => [...c.statements]), from).map((o) => (o.how === "break" ? { how: "next", st: o.st } : o));
+    const out: Outcome[] = [];
+    // `rest` is the state in which no case so far has matched.
+    const rest = fork(st);
+    clauses.forEach((c, i) => {
+      if (!ts.isCaseClause(c)) return;
+      const hit = (this.arith(K.EqualsEqualsEqualsToken, subject, this.eval(c.expression, rest, CODE), c.expression, rest, CODE) as { t: string }).t;
+      const matched = fork(rest);
+      matched.facts.push(hit);
+      rest.facts.push(`(not ${hit})`);
+      out.push(...runFrom(i, matched));
+    });
+    // The default clause runs only when nothing matched, wherever it is written.
+    const fallback = clauses.findIndex(ts.isDefaultClause);
+    out.push(...(fallback < 0 ? [{ how: "next", st: rest } as Outcome] : runFrom(fallback, rest)));
+    return out;
+  }
+
+  forOf(s: ts.ForOfStatement, st: State): Outcome[] {
+    if (s.awaitModifier) throw new Unsupported(s, "for await is not supported");
+    const d = ts.isVariableDeclarationList(s.initializer) && s.initializer.flags & ts.NodeFlags.BlockScoped ? s.initializer.declarations[0] : undefined;
+    if (!d || !ts.isIdentifier(d.name)) throw new Unsupported(s.initializer, "write for (const item of array)");
+    const xs = this.eval(s.expression, st, CODE);
+    if (xs.k !== "array") throw new Unsupported(s.expression, `for...of works on arrays, not ${showSort(xs)}`);
+    const outer = st.index;
+    const out = this.loop(s, undefined, undefined, { ...st, index: "0" }, { item: this.checker.getSymbolAtLocation(d.name)!, xs });
+    for (const o of out) o.st.index = outer;
+    return out;
+  }
+
+  loop(
+    s: ts.WhileStatement | ts.ForStatement | ts.ForOfStatement, cond: ts.Expression | undefined, inc: ts.Expression | undefined, st: State,
+    each?: { item: ts.Symbol; xs: Extract<Val, { k: "array" }> },
+  ): Outcome[] {
     const stmts = ts.isBlock(s.statement) ? [...s.statement.statements] : [s.statement];
     const invariants: ts.Expression[] = [];
     let measure: ts.Expression | undefined;
@@ -792,7 +843,8 @@ export class Exec {
       else measure = arg;
       stmts.shift();
     }
-    if (this.fn.total && !measure) throw new Unsupported(s, "a loop in a total() function needs decreases(...)");
+    // A for...of loop runs once per item of an array that cannot change, so it always ends.
+    if (this.fn.total && !measure && !each) throw new Unsupported(s, "a loop in a total() function needs decreases(...)");
 
     for (const i of invariants) this.prove("invariant", `holds on entry: ${i.getText()}`, i, this.bool(i, st, CONTRACT), st);
 
@@ -811,21 +863,32 @@ export class Exec {
     const head = fork(st);
     head.summarized = true;
     for (const [sym, v] of st.env) if (changed.has(sym)) head.env.set(sym, this.freshVal(this.sortOfVal(v), sym.name, head));
+    if (each) {
+      const i = this.freshVal({ k: "int" }, "index", head) as { t: string };
+      head.index = i.t;
+      head.facts.push(`(<= 0 ${i.t} ${each.xs.len})`);
+    }
     for (const i of invariants) head.facts.push(this.bool(i, head, CONTRACT));
 
-    const c = cond ? this.bool(cond, head, CODE) : "true";
+    const c = each ? `(< ${head.index} ${each.xs.len})` : cond ? this.bool(cond, head, CODE) : "true";
     const exit = fork(head);
     exit.facts.push(`(not ${c})`);
     const body = fork(head);
     body.facts.push(c);
+    if (each) {
+      const t = `(select ${each.xs.t} ${head.index})`;
+      if (each.xs.elem === "int") body.facts.push(inRange(t));
+      body.env.set(each.item, { k: each.xs.elem, t });
+    }
     const before = measure && this.int(measure, body, CONTRACT);
 
-    const out: Outcome[] = cond ? [{ how: "next", st: exit }] : [];
+    const out: Outcome[] = cond || each ? [{ how: "next", st: exit }] : [];
     for (const o of this.block(stmts, body)) {
       if (o.how === "return") out.push(o);
       else if (o.how === "break") out.push({ how: "next", st: o.st });
       else {
         if (inc) this.effect(inc, o.st);
+        if (each) o.st.index = `(+ ${head.index} 1)`;
         for (const i of invariants) this.prove("invariant", `kept by each iteration: ${i.getText()}`, i, this.bool(i, o.st, CONTRACT), o.st);
         if (measure) {
           const after = this.int(measure, o.st, CONTRACT);

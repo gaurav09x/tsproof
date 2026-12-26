@@ -64,13 +64,14 @@ export const verify = async (paths: string[], opts: Options = {}): Promise<Repor
     report.errors.push({ ...locate(c), message: `${c.expression.getText()}(...) is not checked here: contracts must open the body of a top-level function` });
   }
   if (report.errors.length) return report;
-  if (project.fns.size === 0) {
+  if (![...project.fns.values()].some((fn) => !fn.library)) {
     report.errors.push({ message: "no contracts found, so nothing was verified" });
     return report;
   }
 
   const gen = new Generator(project);
-  const goals = [...project.fns.values()].map((fn) => gen.goals(fn));
+  const own = [...project.fns.values()].filter((fn) => !fn.library);
+  const goals = own.map((fn) => gen.goals(fn));
   const byFn = new Map<Fn, FunctionReport>();
   for (const g of goals) {
     const r = await checkFunction(g, gen, timeout, opts.dumpSmt);
@@ -79,7 +80,7 @@ export const verify = async (paths: string[], opts: Options = {}): Promise<Repor
   }
 
   // A proof is only as good as the contracts it used.
-  const good = (f: Fn): boolean => ["verified", "trusted"].includes(byFn.get(f)!.status);
+  const good = (f: Fn): boolean => f.library || ["verified", "trusted"].includes(byFn.get(f)!.status);
   for (let changed = true; changed;) {
     changed = false;
     for (const g of goals) {

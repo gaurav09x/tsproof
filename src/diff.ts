@@ -110,6 +110,7 @@ export const diff = async (paths: string[], ref: string, timeout: number): Promi
   };
 
   for (const old of before.fns.values()) {
+    if (old.library) continue;
     const d: FunctionDiff = { name: old.name, file: old.file.fileName, status: "ok", findings: [] };
     report.functions.push(d);
     const fresh = current.get(key(old));

@@ -44,6 +44,12 @@ export const exists = (_lo: int, _hi: int, _p: (i: int) => boolean): boolean => 
   return true;
 };
 
+/**
+ * Position of the current item in the innermost for...of loop. In an invariant, that is the number
+ * of items already handled. Contracts only.
+ */
+export const index = (): int => 0;
+
 /** Logical implication. Contracts only. */
 export const implies = (p: boolean, q: boolean): boolean => {
   return !p || q;
