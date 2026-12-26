@@ -1,6 +1,9 @@
 import { assert, ensures, type int, requires, total } from "tsproof";
 
-/** Limits `x` to the range from `lo` to `hi`. */
+/**
+ * Limits `x` to the range from `lo` to `hi`.
+ * @example clamp(12, 0, 10)
+ */
 export const clamp = (x: int, lo: int, hi: int): int => {
   total();
   requires(lo <= hi);
@@ -10,14 +13,20 @@ export const clamp = (x: int, lo: int, hi: int): int => {
   return x > hi ? hi : x;
 };
 
-/** Whether `x` is at least `lo` and below `hi`. */
+/**
+ * Whether `x` is at least `lo` and below `hi`.
+ * @example inRange(10, 0, 10)
+ */
 export const inRange = (x: int, lo: int, hi: int): boolean => {
   total();
   ensures((r) => r === (lo <= x && x < hi));
   return lo <= x && x < hi;
 };
 
-/** -1, 0 or 1, by the sign of `x`. */
+/**
+ * -1, 0 or 1, by the sign of `x`.
+ * @example sign(-7)
+ */
 export const sign = (x: int): int => {
   total();
   ensures((r) => r === (x < 0 ? -1 : x === 0 ? 0 : 1));
@@ -25,21 +34,30 @@ export const sign = (x: int): int => {
   return x === 0 ? 0 : 1;
 };
 
-/** Whether `x` is even, including for negative numbers. */
+/**
+ * Whether `x` is even, including for negative numbers.
+ * @example isEven(-4)
+ */
 export const isEven = (x: int): boolean => {
   total();
   ensures((r) => r === (2 * Math.floor(x / 2) === x));
   return x % 2 === 0;
 };
 
-/** Whether `x` is odd, including for negative numbers, where `x % 2 === 1` is wrong. */
+/**
+ * Whether `x` is odd, including for negative numbers, where `x % 2 === 1` is wrong.
+ * @example isOdd(-3)
+ */
 export const isOdd = (x: int): boolean => {
   total();
   ensures((r) => r === (2 * Math.floor(x / 2) !== x));
   return x % 2 !== 0;
 };
 
-/** Remainder that is never negative, unlike `%`. Wraps an index around a length. */
+/**
+ * Remainder that is never negative, unlike `%`. Wraps an index around a length.
+ * @example wrap(-1, 5)
+ */
 export const wrap = (x: int, size: int): int => {
   total();
   requires(size > 0);
@@ -54,7 +72,10 @@ export const wrap = (x: int, size: int): int => {
   return wrapped;
 };
 
-/** Halfway between `lo` and `hi`, rounded down, without overflowing on the way. */
+/**
+ * Halfway between `lo` and `hi`, rounded down, without overflowing on the way.
+ * @example midpoint(3, 8)
+ */
 export const midpoint = (lo: int, hi: int): int => {
   total();
   requires(0 <= lo && lo <= hi);

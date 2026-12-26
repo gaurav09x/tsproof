@@ -14,6 +14,10 @@ Every function also always terminates, never throws, and never overflows a safe 
 
 Limits `x` to the range from `lo` to `hi`.
 
+```ts
+clamp(12, 0, 10); // 10
+```
+
 Requires:
 - `lo <= hi`
 
@@ -25,12 +29,20 @@ Proved about the result `r`:
 
 Whether `x` is at least `lo` and below `hi`.
 
+```ts
+inRange(10, 0, 10); // false
+```
+
 Proved about the result `r`:
 - `r === (lo <= x && x < hi)`
 
 ### `sign(x: int): int`
 
 -1, 0 or 1, by the sign of `x`.
+
+```ts
+sign(-7); // -1
+```
 
 Proved about the result `r`:
 - `r === (x < 0 ? -1 : x === 0 ? 0 : 1)`
@@ -39,6 +51,10 @@ Proved about the result `r`:
 
 Whether `x` is even, including for negative numbers.
 
+```ts
+isEven(-4); // true
+```
+
 Proved about the result `r`:
 - `r === (2 * Math.floor(x / 2) === x)`
 
@@ -46,12 +62,20 @@ Proved about the result `r`:
 
 Whether `x` is odd, including for negative numbers, where `x % 2 === 1` is wrong.
 
+```ts
+isOdd(-3); // true
+```
+
 Proved about the result `r`:
 - `r === (2 * Math.floor(x / 2) !== x)`
 
 ### `wrap(x: int, size: int): int`
 
 Remainder that is never negative, unlike `%`. Wraps an index around a length.
+
+```ts
+wrap(-1, 5); // 4
+```
 
 Requires:
 - `size > 0`
@@ -63,6 +87,10 @@ Proved about the result `r`:
 ### `midpoint(lo: int, hi: int): int`
 
 Halfway between `lo` and `hi`, rounded down, without overflowing on the way.
+
+```ts
+midpoint(3, 8); // 5
+```
 
 Requires:
 - `0 <= lo && lo <= hi`
@@ -79,6 +107,10 @@ Proved about the result `r`:
 
 First item.
 
+```ts
+first([4, 7, 9]); // 4
+```
+
 Requires:
 - `xs.length > 0`
 
@@ -88,6 +120,10 @@ Proved about the result `r`:
 ### `last(xs: readonly int[]): int`
 
 Last item.
+
+```ts
+last([4, 7, 9]); // 9
+```
 
 Requires:
 - `xs.length > 0`
@@ -99,6 +135,10 @@ Proved about the result `r`:
 
 Item at `i`, counting back from the end when `i` is negative.
 
+```ts
+nth([4, 7, 9], -2); // 7
+```
+
 Requires:
 - `-xs.length <= i && i < xs.length`
 
@@ -108,6 +148,10 @@ Proved about the result `r`:
 ### `sum(xs: readonly int[]): int`
 
 Adds up all items. The limits keep the total exact.
+
+```ts
+sum([3, 4, 5]); // 12
+```
 
 Requires:
 - `xs.length <= 1_000_000`
@@ -120,6 +164,10 @@ Proved about the result `r`:
 
 Smallest item.
 
+```ts
+min([4, -2, 9]); // -2
+```
+
 Requires:
 - `xs.length > 0`
 
@@ -131,6 +179,10 @@ Proved about the result `r`:
 
 Largest item.
 
+```ts
+max([4, -2, 9]); // 9
+```
+
 Requires:
 - `xs.length > 0`
 
@@ -141,6 +193,10 @@ Proved about the result `r`:
 ### `indexOfMin(xs: readonly int[]): int`
 
 Position of the smallest item, the first one if several are equal.
+
+```ts
+indexOfMin([4, -2, 9, -2]); // 1
+```
 
 Requires:
 - `xs.length > 0`
@@ -154,6 +210,10 @@ Proved about the result `r`:
 
 Position of the largest item, the first one if several are equal.
 
+```ts
+indexOfMax([4, 9, 1, 9]); // 1
+```
+
 Requires:
 - `xs.length > 0`
 
@@ -166,6 +226,10 @@ Proved about the result `r`:
 
 Position of the first item equal to `target`, or -1.
 
+```ts
+indexOf([5, 8, 5], 5); // 0
+```
+
 Proved about the result `r`:
 - `-1 <= r && r < xs.length`
 - `implies(r >= 0, xs[r] === target && forall(0, r, (i) => xs[i] !== target))`
@@ -174,6 +238,10 @@ Proved about the result `r`:
 ### `lastIndexOf(xs: readonly int[], target: int): int`
 
 Position of the last item equal to `target`, or -1.
+
+```ts
+lastIndexOf([5, 8, 5], 5); // 2
+```
 
 Proved about the result `r`:
 - `-1 <= r && r < xs.length`
@@ -184,12 +252,20 @@ Proved about the result `r`:
 
 Whether any item equals `target`.
 
+```ts
+includes([5, 8], 8); // true
+```
+
 Proved about the result `r`:
 - `r === exists(0, xs.length, (i) => xs[i] === target)`
 
 ### `count(xs: readonly int[], target: int): int`
 
 How many items equal `target`.
+
+```ts
+count([5, 8, 5], 5); // 2
+```
 
 Proved about the result `r`:
 - `r === countTo(xs, target, xs.length)`
@@ -199,6 +275,10 @@ Proved about the result `r`:
 
 Whether both arrays hold the same items in the same order.
 
+```ts
+equals([1, 2], [1, 2]); // true
+```
+
 Proved about the result `r`:
 - `r === (xs.length === ys.length && forall(0, xs.length, (i) => xs[i] === ys[i]))`
 
@@ -206,12 +286,20 @@ Proved about the result `r`:
 
 Whether `xs` begins with all the items of `prefix`.
 
+```ts
+startsWith([1, 2, 3], [1, 2]); // true
+```
+
 Proved about the result `r`:
 - `r === (prefix.length <= xs.length && forall(0, prefix.length, (i) => xs[i] === prefix[i]))`
 
 ### `isUnique(xs: readonly int[]): boolean`
 
 Whether no two items are equal. Compares every pair, so it suits short arrays.
+
+```ts
+isUnique([1, 2, 1]); // false
+```
 
 Proved about the result `r`:
 - `r === forall(0, xs.length, (j) => forall(0, j, (i) => xs[i] !== xs[j]))`
@@ -224,12 +312,20 @@ Proved about the result `r`:
 
 Whether items never go down from one to the next.
 
+```ts
+isSorted([1, 2, 2, 5]); // true
+```
+
 Proved about the result `r`:
 - `r === forall(1, xs.length, (i) => xs[i - 1] <= xs[i])`
 
 ### `sortedIndex(xs: readonly int[], value: int): int`
 
 Lowest position where `value` can be inserted and keep the array sorted.
+
+```ts
+sortedIndex([10, 20, 20, 30], 20); // 1
+```
 
 Requires:
 - `forall(0, xs.length, (j) => forall(0, j, (i) => xs[i] <= xs[j]))`
@@ -243,6 +339,10 @@ Proved about the result `r`:
 
 Highest position where `value` can be inserted and keep the array sorted.
 
+```ts
+sortedLastIndex([10, 20, 20, 30], 20); // 3
+```
+
 Requires:
 - `forall(0, xs.length, (j) => forall(0, j, (i) => xs[i] <= xs[j]))`
 
@@ -254,6 +354,10 @@ Proved about the result `r`:
 ### `sortedIndexOf(xs: readonly int[], target: int): int`
 
 Position of the first item equal to `target` in a sorted array, or -1. Uses binary search.
+
+```ts
+sortedIndexOf([10, 20, 30], 30); // 2
+```
 
 Requires:
 - `forall(0, xs.length, (j) => forall(0, j, (i) => xs[i] <= xs[j]))`

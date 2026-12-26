@@ -14,7 +14,10 @@ export const countTo = (xs: readonly int[], target: int, n: int): int => {
   return n <= 0 ? 0 : countTo(xs, target, n - 1) + (xs[n - 1]! === target ? 1 : 0);
 };
 
-/** First item. */
+/**
+ * First item.
+ * @example first([4, 7, 9])
+ */
 export const first = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
@@ -22,7 +25,10 @@ export const first = (xs: readonly int[]): int => {
   return xs[0]!;
 };
 
-/** Last item. */
+/**
+ * Last item.
+ * @example last([4, 7, 9])
+ */
 export const last = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
@@ -30,7 +36,10 @@ export const last = (xs: readonly int[]): int => {
   return xs[xs.length - 1]!;
 };
 
-/** Item at `i`, counting back from the end when `i` is negative. */
+/**
+ * Item at `i`, counting back from the end when `i` is negative.
+ * @example nth([4, 7, 9], -2)
+ */
 export const nth = (xs: readonly int[], i: int): int => {
   total();
   requires(-xs.length <= i && i < xs.length);
@@ -38,7 +47,10 @@ export const nth = (xs: readonly int[], i: int): int => {
   return i >= 0 ? xs[i]! : xs[xs.length + i]!;
 };
 
-/** Adds up all items. The limits keep the total exact. */
+/**
+ * Adds up all items. The limits keep the total exact.
+ * @example sum([3, 4, 5])
+ */
 export const sum = (xs: readonly int[]): int => {
   total();
   requires(xs.length <= 1_000_000);
@@ -53,7 +65,10 @@ export const sum = (xs: readonly int[]): int => {
   return acc;
 };
 
-/** Smallest item. */
+/**
+ * Smallest item.
+ * @example min([4, -2, 9])
+ */
 export const min = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
@@ -62,7 +77,10 @@ export const min = (xs: readonly int[]): int => {
   return xs[indexOfMin(xs)]!;
 };
 
-/** Largest item. */
+/**
+ * Largest item.
+ * @example max([4, -2, 9])
+ */
 export const max = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
@@ -71,7 +89,10 @@ export const max = (xs: readonly int[]): int => {
   return xs[indexOfMax(xs)]!;
 };
 
-/** Position of the smallest item, the first one if several are equal. */
+/**
+ * Position of the smallest item, the first one if several are equal.
+ * @example indexOfMin([4, -2, 9, -2])
+ */
 export const indexOfMin = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
@@ -89,7 +110,10 @@ export const indexOfMin = (xs: readonly int[]): int => {
   return best;
 };
 
-/** Position of the largest item, the first one if several are equal. */
+/**
+ * Position of the largest item, the first one if several are equal.
+ * @example indexOfMax([4, 9, 1, 9])
+ */
 export const indexOfMax = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
@@ -107,7 +131,10 @@ export const indexOfMax = (xs: readonly int[]): int => {
   return best;
 };
 
-/** Position of the first item equal to `target`, or -1. */
+/**
+ * Position of the first item equal to `target`, or -1.
+ * @example indexOf([5, 8, 5], 5)
+ */
 export const indexOf = (xs: readonly int[], target: int): int => {
   total();
   ensures((r) => -1 <= r && r < xs.length);
@@ -122,7 +149,10 @@ export const indexOf = (xs: readonly int[], target: int): int => {
   return -1;
 };
 
-/** Position of the last item equal to `target`, or -1. */
+/**
+ * Position of the last item equal to `target`, or -1.
+ * @example lastIndexOf([5, 8, 5], 5)
+ */
 export const lastIndexOf = (xs: readonly int[], target: int): int => {
   total();
   ensures((r) => -1 <= r && r < xs.length);
@@ -137,7 +167,10 @@ export const lastIndexOf = (xs: readonly int[], target: int): int => {
   return -1;
 };
 
-/** Whether any item equals `target`. */
+/**
+ * Whether any item equals `target`.
+ * @example includes([5, 8], 8)
+ */
 export const includes = (xs: readonly int[], target: int): boolean => {
   total();
   ensures((r) => r === exists(0, xs.length, (i) => xs[i]! === target));
@@ -148,7 +181,10 @@ export const includes = (xs: readonly int[], target: int): boolean => {
   return false;
 };
 
-/** How many items equal `target`. */
+/**
+ * How many items equal `target`.
+ * @example count([5, 8, 5], 5)
+ */
 export const count = (xs: readonly int[], target: int): int => {
   total();
   ensures((r) => r === countTo(xs, target, xs.length));
@@ -162,14 +198,20 @@ export const count = (xs: readonly int[], target: int): int => {
   return n;
 };
 
-/** Whether both arrays hold the same items in the same order. */
+/**
+ * Whether both arrays hold the same items in the same order.
+ * @example equals([1, 2], [1, 2])
+ */
 export const equals = (xs: readonly int[], ys: readonly int[]): boolean => {
   total();
   ensures((r) => r === (xs.length === ys.length && forall(0, xs.length, (i) => xs[i]! === ys[i]!)));
   return xs.length === ys.length && startsWith(xs, ys);
 };
 
-/** Whether `xs` begins with all the items of `prefix`. */
+/**
+ * Whether `xs` begins with all the items of `prefix`.
+ * @example startsWith([1, 2, 3], [1, 2])
+ */
 export const startsWith = (xs: readonly int[], prefix: readonly int[]): boolean => {
   total();
   ensures((r) => r === (prefix.length <= xs.length && forall(0, prefix.length, (i) => xs[i]! === prefix[i]!)));
@@ -183,7 +225,10 @@ export const startsWith = (xs: readonly int[], prefix: readonly int[]): boolean 
   return true;
 };
 
-/** Whether no two items are equal. Compares every pair, so it suits short arrays. */
+/**
+ * Whether no two items are equal. Compares every pair, so it suits short arrays.
+ * @example isUnique([1, 2, 1])
+ */
 export const isUnique = (xs: readonly int[]): boolean => {
   total();
   ensures((r) => r === forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! !== xs[j]!)));

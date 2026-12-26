@@ -35,6 +35,7 @@
   "files": [
     "dist",
     "std",
+    "docs",
     "README.md"
   ],
   "engines": {
@@ -46,8 +47,10 @@
     "test": "npm run build && node --test test/*.test.ts",
     "check": "node dist/cli.js check examples/verified std",
     "prepublishOnly": "npm run typecheck && node --test test/*.test.ts",
-    "build:std": "node dist/cli.js build std --out dist/std && tsc -p tsconfig.std.json",
-    "docs": "node scripts/docs.ts"
+    "build:std": "node dist/cli.js build std --out dist/std --no-cache && tsc -p tsconfig.std.json",
+    "docs": "node scripts/docs.ts",
+    "site": "node scripts/site.ts",
+    "test:vscode": "node scripts/vscode-test.ts"
   },
   "dependencies": {
     "typescript": "5.9",
@@ -62,7 +65,7 @@
     "type": "git",
     "url": "git+https://github.com/probita-ai/tsproof.git"
   },
-  "homepage": "https://github.com/probita-ai/tsproof#readme",
+  "homepage": "https://probita-ai.github.io/tsproof/",
   "bugs": {
     "url": "https://github.com/probita-ai/tsproof/issues"
   },

@@ -1,0 +1,45 @@
+name: tsproof
+description: Prove TypeScript contracts, and stop pull requests that weaken them.
+branding: { icon: check-circle, color: green }
+inputs:
+  paths:
+    description: Files or folders to check, separated by spaces.
+    default: src
+  diff:
+    description: On pull requests, also fail if a contract is weaker than on the base branch.
+    default: "true"
+  version:
+    description: tsproof version to run when the project has not installed it.
+    default: latest
+  command:
+    description: Command that runs tsproof. Overrides version.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Check contracts
+      shell: bash
+      env:
+        PATHS: ${{ inputs.paths }}
+        VERSION: ${{ inputs.version }}
+        COMMAND: ${{ inputs.command }}
+      run: |
+        if [ -z "$COMMAND" ]; then
+          if [ -x node_modules/.bin/tsproof ]; then COMMAND="node_modules/.bin/tsproof"; else COMMAND="npx --yes tsproof@$VERSION"; fi
+        fi
+        # Unquoted on purpose: both hold several words.
+        $COMMAND check $PATHS --github
+    - name: Compare contracts with the base branch
+      if: ${{ inputs.diff == 'true' && github.event_name == 'pull_request' && !cancelled() }}
+      shell: bash
+      env:
+        PATHS: ${{ inputs.paths }}
+        VERSION: ${{ inputs.version }}
+        COMMAND: ${{ inputs.command }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+      run: |
+        if [ -z "$COMMAND" ]; then
+          if [ -x node_modules/.bin/tsproof ]; then COMMAND="node_modules/.bin/tsproof"; else COMMAND="npx --yes tsproof@$VERSION"; fi
+        fi
+        git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE"
+        $COMMAND diff $PATHS --base "$BASE" --github

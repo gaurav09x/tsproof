@@ -1,7 +1,10 @@
 import { decreases, ensures, forall, implies, type int, invariant, requires, total } from "tsproof";
 import { midpoint } from "./int.ts";
 
-/** Whether items never go down from one to the next. */
+/**
+ * Whether items never go down from one to the next.
+ * @example isSorted([1, 2, 2, 5])
+ */
 export const isSorted = (xs: readonly int[]): boolean => {
   total();
   ensures((r) => r === forall(1, xs.length, (i) => xs[i - 1]! <= xs[i]!));
@@ -14,7 +17,10 @@ export const isSorted = (xs: readonly int[]): boolean => {
   return true;
 };
 
-/** Lowest position where `value` can be inserted and keep the array sorted. */
+/**
+ * Lowest position where `value` can be inserted and keep the array sorted.
+ * @example sortedIndex([10, 20, 20, 30], 20)
+ */
 export const sortedIndex = (xs: readonly int[], value: int): int => {
   total();
   requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
@@ -35,7 +41,10 @@ export const sortedIndex = (xs: readonly int[], value: int): int => {
   return lo;
 };
 
-/** Highest position where `value` can be inserted and keep the array sorted. */
+/**
+ * Highest position where `value` can be inserted and keep the array sorted.
+ * @example sortedLastIndex([10, 20, 20, 30], 20)
+ */
 export const sortedLastIndex = (xs: readonly int[], value: int): int => {
   total();
   requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
@@ -56,7 +65,10 @@ export const sortedLastIndex = (xs: readonly int[], value: int): int => {
   return lo;
 };
 
-/** Position of the first item equal to `target` in a sorted array, or -1. Uses binary search. */
+/**
+ * Position of the first item equal to `target` in a sorted array, or -1. Uses binary search.
+ * @example sortedIndexOf([10, 20, 30], 30)
+ */
 export const sortedIndexOf = (xs: readonly int[], target: int): int => {
   total();
   requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));

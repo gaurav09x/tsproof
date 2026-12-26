@@ -4,12 +4,14 @@ import path from "node:path";
 import ts from "typescript";
 import type { Report } from "./api.ts";
 import { type Fn, type Project, type Sources, contractName, loadProject } from "./frontend.ts";
+import { Pool } from "./pool.ts";
 import { solve } from "./solver.ts";
-import { CONTRACT, Exec, type FnGoals, Generator, type SpecDef, type State } from "./vcgen.ts";
-import { type Sort, Unsupported } from "./values.ts";
+import { Exec, substitutes } from "./exec.ts";
+import { type FnGoals, Generator, type SpecDef } from "./vcgen.ts";
+import { Unsupported, shapeOf } from "./values.ts";
 
 export interface Finding { kind: "weaker" | "review"; message: string; example?: { label: string; value: string }[] }
-export interface FunctionDiff { name: string; file: string; status: "ok" | "weaker" | "review"; findings: Finding[] }
+export interface FunctionDiff { name: string; file: string; line: number; status: "ok" | "weaker" | "review"; findings: Finding[] }
 export interface DiffReport { ok: boolean; functions: FunctionDiff[]; errors: Report["errors"] }
 
 /** Read a git revision without touching the working tree. */
@@ -38,8 +40,6 @@ const atRevision = (paths: string[], ref: string): Sources => {
   };
 };
 
-const shape = (s: Sort): string => JSON.stringify(s, (k, v) => (k === "name" ? undefined : v));
-
 const assumptions = (p: Project, fn: Fn): string[] => {
   const out: string[] = [];
   const visit = (n: ts.Node): void => {
@@ -56,6 +56,7 @@ export const diff = async (paths: string[], ref: string, timeout: number): Promi
   if (base.roots.length === 0) return { ok: true, functions: [], errors: [] };
   const before = loadProject(paths, base);
   const report: DiffReport = { ok: false, functions: [], errors: [] };
+  for (const p of now.problems) report.errors.push({ file: p.node.getSourceFile().fileName, line: p.node.getSourceFile().getLineAndCharacterOfPosition(p.node.getStart()).line + 1, column: 1, message: p.message });
   for (const [p, label] of [[before, `at ${ref}`], [now, "now"]] as const) {
     for (const d of p.tsErrors) report.errors.push({ file: d.file?.fileName, line: d.file && d.file.getLineAndCharacterOfPosition(d.start ?? 0).line + 1, column: 1, message: `${label}: TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}` });
     for (const c of p.stray) report.errors.push({ file: c.getSourceFile().fileName, line: c.getSourceFile().getLineAndCharacterOfPosition(c.getStart()).line + 1, column: 1, message: `${label}: ${c.getText()} is not in a checked position` });
@@ -64,46 +65,33 @@ export const diff = async (paths: string[], ref: string, timeout: number): Promi
 
   const key = (f: Fn): string => `${f.file.fileName}|${f.name}`;
   const current = new Map([...now.fns.values()].map((f) => [key(f), f]));
+  const pool = new Pool({ from: path.dirname(now.files[0]!.fileName) });
   const g0 = new Generator(before), g1 = new Generator(now);
   const changedSpecs = shareSpecs(before, g0, now, g1, current, key);
 
   const compare = async (old: Fn, fresh: Fn, add: (k: Finding["kind"], m: string, e?: Finding["example"]) => void): Promise<void> => {
     if (old.total && !fresh.total) add("weaker", "total() was removed: termination is no longer proved");
+    if (old.fresh && !fresh.fresh) add("weaker", "fresh() was removed: the result may now be shared");
+    fresh.params.forEach((p, i) => {
+      if (fresh.modifies.includes(p.symbol) && old.params[i] && !old.modifies.includes(old.params[i].symbol)) add("weaker", `it may now change '${p.name}'`);
+    });
     if (!old.trusted && fresh.trusted) add("weaker", "trusted() was added: the body is no longer checked");
     const had = assumptions(before, old);
     for (const a of assumptions(now, fresh)) if (!had.includes(a)) add("weaker", `assume(${a}) was added: this is taken without proof`);
     if (old.error || fresh.error) return add("review", `cannot compare: ${(old.error ?? fresh.error)!.message}`);
-    if (old.params.length !== fresh.params.length || old.params.some((p, i) => shape(p.sort) !== shape(fresh.params[i]!.sort)) || shape(old.ret) !== shape(fresh.ret)) {
+    if (old.params.length !== fresh.params.length || old.params.some((p, i) => shapeOf(p.sort) !== shapeOf(fresh.params[i]!.sort)) || shapeOf(old.ret) !== shapeOf(fresh.ret)) {
       return add("review", "the signature changed, so the contracts cannot be compared");
     }
     const goals: FnGoals = { fn: fresh, obligations: [], decls: new Map(), assumptions: [], deps: new Set() };
     try {
-      const a = new Exec(g0, old, goals), b = new Exec(g1, fresh, goals);
-      const st: State = { env: new Map(), facts: [], summarized: false };
-      const args = old.params.map((p) => a.freshVal(p.sort, p.name, st));
-      const envA = new Map(old.params.map((p, i) => [p.symbol, args[i]!] as const));
-      const envB = new Map(fresh.params.map((p, i) => [p.symbol, args[i]!] as const));
-      a.entry = b.entry = envB;
-      for (const r of old.requires) st.facts.push(a.bool(r, { ...st, env: envA }, CONTRACT));
-      for (const r of fresh.requires) {
-        const s = { ...st, env: envB, facts: [...st.facts] };
-        b.prove("requires", `asks more of callers: requires ${r.getText()}`, r, b.bool(r, s, CONTRACT), s);
-      }
-      const result = b.freshVal(fresh.ret, "result", st);
-      b.assumeEnsures(fresh, envB, result, st);
-      for (const e of old.ensures) {
-        const s = { ...st, env: new Map(envA), facts: [...st.facts] };
-        if (e.parameters[0]) s.env.set(before.checker.getSymbolAtLocation(e.parameters[0].name)!, result);
-        const goal = a.bool(e.body as ts.Expression, s, CONTRACT);
-        b.prove("ensures", `no longer promises: ensures ${e.body.getText()}`, e, goal, { ...s, env: envB }, undefined, [{ label: "result", val: result }]);
-      }
+      substitutes(new Exec(g0, old, goals), old, new Exec(g1, fresh, goals), fresh);
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
       return add("review", `cannot compare: ${e.message}`);
     }
     const specs = new Set<SpecDef>([...g0.specs.values(), ...g1.specs.values()]);
     for (const o of goals.obligations) {
-      const r = await solve(goals, o, specs, timeout);
+      const r = await solve(pool, goals, o, specs, timeout);
       if (r.status === "failed") add("weaker", o.message, r.model);
       if (r.status === "unknown") add("review", `could not decide (${r.detail}): ${o.message}`);
     }
@@ -111,9 +99,10 @@ export const diff = async (paths: string[], ref: string, timeout: number): Promi
 
   for (const old of before.fns.values()) {
     if (old.library) continue;
-    const d: FunctionDiff = { name: old.name, file: old.file.fileName, status: "ok", findings: [] };
+    const d: FunctionDiff = { name: old.name, file: old.file.fileName, line: 1, status: "ok", findings: [] };
     report.functions.push(d);
     const fresh = current.get(key(old));
+    if (fresh) d.line = fresh.file.getLineAndCharacterOfPosition(fresh.node.getStart()).line + 1;
     const add = (kind: Finding["kind"], message: string, example?: Finding["example"]): void => void d.findings.push({ kind, message, example });
     if (!fresh) add("weaker", old.spec ? "the spec function is gone" : "the function or its contract is gone");
     else if (old.spec !== fresh.spec) add("weaker", old.spec ? "no longer a spec function" : "now a spec function, so it is no longer code");
@@ -121,6 +110,7 @@ export const diff = async (paths: string[], ref: string, timeout: number): Promi
     else await compare(old, fresh, add);
     d.status = d.findings.some((f) => f.kind === "weaker") ? "weaker" : d.findings.length ? "review" : "ok";
   }
+  pool.close();
   report.ok = report.functions.every((f) => f.status === "ok");
   return report;
 };

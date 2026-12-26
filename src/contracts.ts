@@ -28,6 +28,15 @@ export const spec = (): void => {};
 /** The body is not checked; the contract is taken as an axiom and listed in the report. */
 export const trusted = (): void => {};
 
+/** The arrays or objects (parameters, or `this`) that the function may change. Nothing else passed in may be the same object. */
+export const modifies = (..._targets: unknown[]): void => {};
+
+/** The result is a new array or object that nothing else refers to, so a caller may change it. */
+export const fresh = (): void => {};
+
+/** The value when the function was called: `ensures(() => xs.length === old(xs).length)`. Contracts only. */
+export const old = <T>(value: T): T => value;
+
 /** Prove a fact here, then use it below. */
 export const assert = (_condition: boolean): void => {};
 

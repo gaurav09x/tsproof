@@ -2,27 +2,55 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import * as std from "tsproof/std";
 import { type Fn, loadProject } from "../dist/frontend.js";
 
 const root = path.join(import.meta.dirname, "..");
 const TITLES: Record<string, string> = { int: "Integers", array: "Arrays", sorted: "Sorted arrays" };
 
+export interface Entry {
+  name: string; signature: string; about: string; line: number;
+  requires: string[]; ensures: string[];
+  /** The call, and what running it gives. */
+  example?: { call: string; result: string };
+  /** For proof-only functions, what they mean. */
+  definition?: string;
+}
+export interface Group { id: string; title: string; entries: Entry[] }
+
 const clause = (e: ts.Node): string => e.getText().replace(/!(?=[\s)\].,;]|$)/g, "").replace(/\s+/g, " ");
 
-const describe = (fn: Fn): string => {
+const entry = (fn: Fn): Entry => {
   const statement = fn.node.parent.parent.parent;
-  const about = ts.getJSDocCommentsAndTags(statement).map((d) => ts.getTextOfJSDocComment(d.comment)).join(" ");
-  const params = fn.node.parameters.map((p) => p.getText()).join(", ");
-  const lines = [`### \`${fn.name}(${params}): ${fn.node.type!.getText()}\``, "", about];
-  if (fn.requires.length) lines.push("", "Requires:", ...fn.requires.map((r) => `- \`${clause(r)}\``));
-  if (fn.ensures.length) lines.push("", `Proved about the result \`r\`:`, ...fn.ensures.map((e) => `- \`${clause(e.body)}\``));
-  if (fn.spec) lines.push("", `Defined as \`${clause((fn.body[0] as ts.ReturnStatement).expression!)}\`.`);
+  const call = ts.getJSDocTags(statement).filter((t) => t.tagName.text === "example").map((t) => ts.getTextOfJSDocComment(t.comment))[0];
+  return {
+    name: fn.name,
+    signature: `${fn.name}(${fn.node.parameters.map((p) => p.getText()).join(", ")}): ${fn.node.type!.getText()}`,
+    about: ts.getJSDocCommentsAndTags(statement).filter(ts.isJSDoc).map((d) => ts.getTextOfJSDocComment(d.comment)).join(" "),
+    line: fn.file.getLineAndCharacterOfPosition(fn.node.getStart()).line + 1,
+    requires: fn.requires.map(clause),
+    ensures: fn.ensures.map((e) => clause(e.body)),
+    example: call ? { call, result: JSON.stringify(new Function(...Object.keys(std), `return ${call}`)(...Object.values(std))) } : undefined,
+    definition: fn.spec ? clause((fn.body[0] as ts.ReturnStatement).expression!) : undefined,
+  };
+};
+
+export const groups = (): Group[] => {
+  const fns = [...loadProject([path.join(root, "std")]).fns.values()];
+  return Object.entries(TITLES).map(([id, title]) => ({ id, title, entries: fns.filter((f) => path.basename(f.file.fileName, ".ts") === id).map(entry) }));
+};
+
+const describe = (e: Entry): string => {
+  const lines = [`### \`${e.signature}\``, "", e.about];
+  if (e.example) lines.push("", "```ts", `${e.example.call}; // ${e.example.result}`, "```");
+  if (e.requires.length) lines.push("", "Requires:", ...e.requires.map((r) => `- \`${r}\``));
+  if (e.ensures.length) lines.push("", "Proved about the result `r`:", ...e.ensures.map((r) => `- \`${r}\``));
+  if (e.definition) lines.push("", `Defined as \`${e.definition}\`.`);
   return lines.join("\n");
 };
 
 export const render = (): string => {
-  const fns = [...loadProject([path.join(root, "std")]).fns.values()];
-  const group = (f: Fn): string => path.basename(f.file.fileName, ".ts");
+  const all = groups();
   const out = [
     "# tsproof/std",
     "",
@@ -32,12 +60,12 @@ export const render = (): string => {
     "",
     "`forall(lo, hi, (i) => p)` means `p` holds for every `i` from `lo` up to but not including `hi`. `exists` means it holds for at least one, and `implies(p, q)` means `q` holds whenever `p` does.",
   ];
-  for (const [file, title] of Object.entries(TITLES)) {
-    out.push("", `## ${title}`, "", `\`import { … } from "tsproof/std/${file}"\``);
-    for (const fn of fns) if (group(fn) === file && !fn.spec) out.push("", describe(fn));
+  for (const g of all) {
+    out.push("", `## ${g.title}`, "", `\`import { … } from "tsproof/std/${g.id}"\``);
+    for (const e of g.entries) if (!e.definition) out.push("", describe(e));
   }
   out.push("", "## For contracts only", "", "These define what totals and counts mean. Calling them in running code throws an error.");
-  for (const fn of fns) if (fn.spec) out.push("", describe(fn));
+  for (const e of all.flatMap((g) => g.entries)) if (e.definition) out.push("", describe(e));
   return `${out.join("\n")}\n`;
 };
 
