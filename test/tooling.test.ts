@@ -9,7 +9,7 @@ import { Pool } from "../dist/pool.js";
 after(() => setTimeout(() => process.exit(), 50));
 
 const root = path.join(import.meta.dirname, "..");
-const cli = (cwd: string, ...args: string[]) => spawnSync(process.execPath, [path.join(root, "dist/cli.js"), ...args], { cwd, encoding: "utf8" });
+const cli = (cwd: string, ...args: string[]) => spawnSync(process.execPath, [path.join(root, "dist/cli.js"), ...args], { cwd, encoding: "utf8", env: { ...process.env, GITHUB_WORKSPACE: cwd } });
 const project = async <T>(source: string, run: (dir: string, file: string) => Promise<T>): Promise<T> => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tsproof-")));
   try {
