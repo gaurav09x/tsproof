@@ -1,0 +1,62 @@
+{
+  "name": "tsproof",
+  "version": "0.1.0",
+  "description": "Contracts for TypeScript, checked by proof: a verifier built on the TypeScript compiler API and Z3.",
+  "type": "module",
+  "bin": {
+    "tsproof": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/contracts.d.ts",
+      "default": "./dist/contracts.js"
+    },
+    "./api": {
+      "types": "./dist/api.d.ts",
+      "default": "./dist/api.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "npm run build && tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.ts",
+    "check": "node dist/cli.js check examples/verified",
+    "prepublishOnly": "npm run typecheck && node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "typescript": "5.9",
+    "z3-solver": "^5.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
+  },
+  "license": "Apache-2.0",
+  "author": "Murthy G",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/probita-ai/tsproof.git"
+  },
+  "homepage": "https://github.com/probita-ai/tsproof#readme",
+  "bugs": {
+    "url": "https://github.com/probita-ai/tsproof/issues"
+  },
+  "keywords": [
+    "typescript",
+    "verification",
+    "formal-methods",
+    "contracts",
+    "z3",
+    "smt",
+    "proof"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

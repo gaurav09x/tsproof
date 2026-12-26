@@ -1,0 +1,95 @@
+import fs from "node:fs";
+import path from "node:path";
+import ts from "typescript";
+import { type Report, verifiedSources } from "./api.ts";
+import { compilerOptions, contractName } from "./frontend.ts";
+import { type Sort, showSort } from "./values.ts";
+
+/** Emit JavaScript with every contract erased. Call only with a report that passed. */
+export const emit = (outDir: string, report: Report, guard = false): string[] => {
+  if (!report.ok) throw new Error("refusing to emit: verification did not pass");
+  const project = verifiedSources.get(report);
+  if (!project) throw new Error("this report did not come from verify()");
+  const root = commonDir(project.files.map((f) => f.fileName));
+  const written: string[] = [];
+  const options = compilerOptions(root);
+  for (const file of project.files) {
+    const cuts: { from: number; to: number; text: string }[] = [];
+    for (const fn of project.fns.values()) {
+      if (fn.spec && fn.file === file && !guard) {
+        const b = fn.node.body!;
+        cuts.push({ from: b.getStart(), to: b.end, text: `{ throw new Error("${fn.name} is proof-only"); }` });
+      }
+    }
+    let guarded = false;
+    if (guard) {
+      const moduleSymbol = project.checker.getSymbolAtLocation(file);
+      const exported = new Set((moduleSymbol ? project.checker.getExportsOfModule(moduleSymbol) : [])
+        .map((s) => (s.flags & ts.SymbolFlags.Alias ? project.checker.getAliasedSymbol(s) : s)));
+      for (const fn of project.fns.values()) {
+        const body = fn.node.body!;
+        if (fn.file !== file || fn.spec) continue;
+        const exportedFn = exported.has(fn.symbol) || exported.has(project.checker.getExportSymbolOfSymbol(fn.symbol));
+        if (!exportedFn) continue;
+        guarded = true;
+        const shapes = fn.params.map((p) => ` if (!(${shape(p.name, p.sort)})) throw new TypeError(${JSON.stringify(`${fn.name}: ${p.name} must be ${showSort(p.sort)}`)});`);
+        cuts.push({ from: body.getStart() + 1, to: body.getStart() + 1, text: shapes.join("") });
+        for (const r of fn.requires) {
+          const st = r.parent.parent;
+          cuts.push({ from: st.getStart(), to: r.getStart(), text: "if (!(" });
+          cuts.push({ from: r.end, to: st.end, text: `)) throw new RangeError(${JSON.stringify(`${fn.name}: requires ${r.getText().replace(/\s+/g, " ")}`)});` });
+        }
+      }
+    }
+    const visit = (n: ts.Node): void => {
+      if (cuts.some((c) => n.getStart() >= c.from && n.end <= c.to)) return;
+      const kept = guard && cuts.some((c) => c.text === "if (!(" && c.from === n.getStart());
+      const helper = contractName(project.checker, n);
+      if (guard && helper && ["forall", "exists", "implies"].includes(helper)) {
+        cuts.push({ from: n.getStart(), to: (n as ts.CallExpression).expression.end, text: `$tsproof.${helper}` });
+        guarded = true;
+        (n as ts.CallExpression).arguments.forEach(visit);
+      } else if (!kept && ts.isExpressionStatement(n) && contractName(project.checker, n.expression)) cuts.push({ from: n.getStart(), to: n.end, text: ";" });
+      else ts.forEachChild(n, visit);
+    };
+    visit(file);
+    let text = file.text;
+    for (const c of cuts.sort((a, b) => b.from - a.from)) {
+      // Keep line breaks so stack traces still match the source.
+      text = text.slice(0, c.from) + c.text + text.slice(c.from, c.to).replace(/[^\n]/g, "") + text.slice(c.to);
+    }
+    if (guarded) text = text.replace(/^(#!.*\n)?/, (bang) => bang + HELPERS);
+    // Emit the module format Node would infer for the source file.
+    const format = file.impliedNodeFormat === undefined ? options.module : file.impliedNodeFormat === ts.ModuleKind.ESNext ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS;
+    const js = ts.transpileModule(text, {
+      fileName: file.fileName,
+      compilerOptions: { ...options, module: format, moduleResolution: ts.ModuleResolutionKind.Bundler, noEmit: false, verbatimModuleSyntax: false, sourceMap: false, inlineSourceMap: false, allowImportingTsExtensions: false, rewriteRelativeImportExtensions: true },
+    }).outputText.replace(/^\s*;\n/gm, "");
+    const target = path.join(outDir, path.relative(root, file.fileName).replace(/\.(m|c)?tsx?$/, ".$1js"));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, js);
+    written.push(target);
+  }
+  return written;
+};
+
+/** Run-time versions of the quantifiers, on one line so that line numbers stay put. */
+const HELPERS = "const $tsproof = { forall: (lo: any, hi: any, p: any) => { for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; }, exists: (lo: any, hi: any, p: any) => { for (let i = lo; i < hi; i++) if (p(i)) return true; return false; }, implies: (p: any, q: any) => !p || q }; ";
+
+const shape = (x: string, s: Sort): string => {
+  switch (s.k) {
+    case "int": return `Number.isSafeInteger(${x})`;
+    case "number": return `typeof ${x} === "number"`;
+    case "bool": return `typeof ${x} === "boolean"`;
+    // Array.from turns holes into undefined, which then fails the element test.
+    case "array": return `Array.isArray(${x}) && Array.from(${x} as any[]).every((e: any) => ${shape("e", { k: s.elem })})`;
+    case "record": return [`typeof ${x} === "object" && ${x} !== null`, ...Object.entries(s.fields).map(([f, t]) => shape(`${x}.${f}`, t))].join(" && ");
+    case "void": return "true";
+  }
+};
+
+const commonDir = (files: string[]): string => {
+  let dir = path.dirname(files[0]!);
+  while (!files.every((f) => f.startsWith(dir + "/") || f.startsWith(dir + path.sep))) dir = path.dirname(dir);
+  return dir;
+};
