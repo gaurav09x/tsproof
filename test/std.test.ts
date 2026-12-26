@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { after, test } from "node:test";
+import * as std from "tsproof/std";
+import { audit, verify } from "../dist/api.js";
+import { render } from "../scripts/docs.ts";
+import { check, fn } from "./helpers.ts";
+after(() => setTimeout(() => process.exit(), 50));
+
+const root = path.join(import.meta.dirname, "..");
+const random = (lo: number, hi: number): number => lo + Math.floor(Math.random() * (hi - lo + 1));
+
+test("shipped code agrees with plain JavaScript on random input", () => {
+  for (let k = 0; k < 3000; k++) {
+    const xs = Array.from({ length: random(1, 12) }, () => random(-6, 6));
+    const up = [...xs].sort((a, b) => a - b);
+    const t = random(-7, 7), size = random(1, 9), lo = random(-9, 0), hi = random(0, 9), i = random(-xs.length, xs.length - 1);
+    const eq = (a: unknown, b: unknown, what: string): void => assert.deepEqual(a, b, `${what} ${JSON.stringify({ xs, t, size, lo, hi, i })}`);
+    eq(std.sum(xs), xs.reduce((a, b) => a + b, 0), "sum");
+    eq(std.min(xs), Math.min(...xs), "min");
+    eq(std.max(xs), Math.max(...xs), "max");
+    eq(std.indexOfMin(xs), xs.indexOf(Math.min(...xs)), "indexOfMin");
+    eq(std.indexOfMax(xs), xs.indexOf(Math.max(...xs)), "indexOfMax");
+    eq(std.indexOf(xs, t), xs.indexOf(t), "indexOf");
+    eq(std.lastIndexOf(xs, t), xs.lastIndexOf(t), "lastIndexOf");
+    eq(std.includes(xs, t), xs.includes(t), "includes");
+    eq(std.count(xs, t), xs.filter((x) => x === t).length, "count");
+    eq(std.first(xs), xs.at(0), "first");
+    eq(std.last(xs), xs.at(-1), "last");
+    eq(std.nth(xs, i), xs.at(i), "nth");
+    eq(std.isUnique(xs), new Set(xs).size === xs.length, "isUnique");
+    eq(std.equals(xs, up), xs.join() === up.join(), "equals");
+    eq(std.startsWith(xs, xs.slice(0, size)), true, "startsWith");
+    eq(std.startsWith(up, xs), up.join() === xs.join(), "startsWith");
+    eq(std.isSorted(xs), xs.join() === up.join(), "isSorted");
+    eq(std.sortedIndex(up, t), up.filter((x) => x < t).length, "sortedIndex");
+    eq(std.sortedLastIndex(up, t), up.filter((x) => x <= t).length, "sortedLastIndex");
+    eq(std.sortedIndexOf(up, t), up.indexOf(t), "sortedIndexOf");
+    eq(std.clamp(t, lo, hi), Math.max(lo, Math.min(t, hi)), "clamp");
+    eq(std.inRange(t, lo, hi), t >= lo && t < hi, "inRange");
+    eq(std.sign(t) + 0, Math.sign(t) + 0, "sign");
+    eq(std.isEven(t), Math.abs(t) % 2 === 0, "isEven");
+    eq(std.isOdd(t), Math.abs(t) % 2 === 1, "isOdd");
+    eq(std.wrap(t, size) + 0, (((t % size) + size) % size) + 0, "wrap");
+    eq(std.midpoint(size, size + hi), Math.floor((2 * size + hi) / 2), "midpoint");
+  }
+  assert.equal(std.sum([]), 0);
+  assert.equal(std.midpoint(Number.MAX_SAFE_INTEGER - 2, Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER - 1);
+  assert.throws(() => std.sumTo([1], 1), /proof-only/);
+});
+
+test("no contract in the library misses a changed result", async () => {
+  const r = await verify([path.join(root, "std")]);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.functions.flatMap((f) => f.assumptions), []);
+  assert.ok(r.functions.every((f) => f.status === "verified" && f.terminates));
+  const loose = (await audit(r, 2000)).flatMap((f) => f.survivors.filter((s) => s.certain).map((s) => `${f.name}: ${s.source} ${s.from} to ${s.to}`));
+  assert.deepEqual(loose, []);
+});
+
+test("verified code can rely on library contracts, and must meet them", async () => {
+  const r = await check(`import { clamp, sortedIndexOf, sum, sumTo } from "tsproof/std";
+import { max } from "tsproof/std/array";
+export const good = (x: int): int => { total(); ensures((r) => r >= 0 && r <= 10); return clamp(x, 0, 10); };
+export const top = (xs: int[]): int => { total(); requires(xs.length > 0); ensures((r) => r >= xs[0]!); return max(xs); };
+export const viaSpec = (xs: int[]): int => { total(); requires(xs.length <= 10 && forall(0, xs.length, (i) => xs[i]! >= 0 && xs[i]! < 100)); ensures((r) => r === sumTo(xs, xs.length)); return sum(xs); };
+export const unmet = (x: int, lo: int): int => { total(); return clamp(x, lo, 0); };
+export const unsorted = (xs: int[]): int => { total(); return sortedIndexOf(xs, 1); };`);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.functions.map((f) => f.name), ["good", "top", "viaSpec", "unmet", "unsorted"]);
+  for (const n of ["good", "top", "viaSpec"]) assert.equal(fn(r, n).status, "verified", JSON.stringify(fn(r, n)));
+  for (const n of ["unmet", "unsorted"]) assert.ok(fn(r, n).goals.some((g) => g.kind === "precondition" && g.status !== "proved"));
+});
+
+test("the library docs match the source", () => {
+  assert.equal(fs.readFileSync(path.join(root, "std/README.md"), "utf8"), render(), "run npm run docs");
+});

@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { type Fn, type Project, loadProject } from "./frontend.ts";
+import { hintFor } from "./hints.ts";
+import { Pool } from "./pool.ts";
 import { satisfiable, solve } from "./solver.ts";
 import { type FnGoals, Generator, type Obligation } from "./vcgen.ts";
 
@@ -15,6 +17,10 @@ export interface GoalReport extends Location {
   /** False when the values come from a loop or call summary and may not be a reachable run. */
   concrete?: boolean;
   returnLine?: number;
+  /** Each parameter as JavaScript source, for a counterexample that a real call would reach. */
+  inputs?: { label: string; source: string }[];
+  /** A likely next step. */
+  hint?: string;
   detail?: string;
 }
 export interface FunctionReport extends Location {
@@ -29,6 +35,8 @@ export interface FunctionReport extends Location {
   error?: Location & { message: string };
 }
 export interface Report {
+  /** Version of this format. It changes only when a field is removed or changes meaning. */
+  schema: 1;
   ok: boolean;
   functions: FunctionReport[];
   /** TypeScript errors, misplaced contracts, or nothing to verify. */
@@ -37,7 +45,13 @@ export interface Report {
   /** Top-level functions with no contract. Nothing is claimed about them. */
   unchecked: string[];
 }
-export interface Options { timeout?: number; dumpSmt?: string; onFunction?: (r: FunctionReport) => void }
+export interface Options {
+  timeout?: number;
+  /** Solver processes to run at once. Default: half the cores, at most 8. */
+  jobs?: number;
+  /** Reuse earlier proofs of identical goals. Default: true. */
+  cache?: boolean;
+  dumpSmt?: string; onFunction?: (r: FunctionReport) => void }
 
 /** The exact sources behind each report, so a build emits what was verified even if files change meanwhile. */
 export const verifiedSources = new WeakMap<Report, Project>();
@@ -51,7 +65,7 @@ export const locate = (node: ts.Node): Location => {
 export const verify = async (paths: string[], opts: Options = {}): Promise<Report> => {
   const timeout = opts.timeout ?? 10_000;
   const project = loadProject(paths);
-  const report: Report = { ok: false, functions: [], errors: [], files: project.files.map((f) => f.fileName), unchecked: project.unchecked };
+  const report: Report = { schema: 1, ok: false, functions: [], errors: [], files: project.files.map((f) => f.fileName), unchecked: project.unchecked };
   verifiedSources.set(report, project);
   for (const d of project.tsErrors) {
     const message = `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`;
@@ -63,23 +77,27 @@ export const verify = async (paths: string[], opts: Options = {}): Promise<Repor
   for (const c of project.stray) {
     report.errors.push({ ...locate(c), message: `${c.expression.getText()}(...) is not checked here: contracts must open the body of a top-level function` });
   }
+  for (const p of project.problems) report.errors.push({ ...locate(p.node), message: p.message });
   if (report.errors.length) return report;
-  if (project.fns.size === 0) {
+  if (![...project.fns.values()].some((fn) => !fn.library)) {
     report.errors.push({ message: "no contracts found, so nothing was verified" });
     return report;
   }
 
   const gen = new Generator(project);
-  const goals = [...project.fns.values()].map((fn) => gen.goals(fn));
+  const own = [...project.fns.values()].filter((fn) => !fn.library);
+  const goals = own.map((fn) => gen.goals(fn));
   const byFn = new Map<Fn, FunctionReport>();
-  for (const g of goals) {
-    const r = await checkFunction(g, gen, timeout, opts.dumpSmt);
-    byFn.set(g.fn, r);
-    report.functions.push(r);
+  const pool = new Pool({ jobs: opts.jobs, cache: opts.cache, from: path.dirname(project.files[0]!.fileName) });
+  try {
+    report.functions = await Promise.all(goals.map((g) => checkFunction(pool, g, gen, timeout, opts.dumpSmt)));
+  } finally {
+    pool.close();
   }
+  goals.forEach((g, i) => byFn.set(g.fn, report.functions[i]!));
 
   // A proof is only as good as the contracts it used.
-  const good = (f: Fn): boolean => ["verified", "trusted"].includes(byFn.get(f)!.status);
+  const good = (f: Fn): boolean => f.library || ["verified", "trusted"].includes(byFn.get(f)!.status);
   for (let changed = true; changed;) {
     changed = false;
     for (const g of goals) {
@@ -94,7 +112,7 @@ export const verify = async (paths: string[], opts: Options = {}): Promise<Repor
   return report;
 };
 
-export const checkFunction = async (g: FnGoals, gen: Generator, timeout: number, dump?: string, stopEarly = false): Promise<FunctionReport> => {
+export const checkFunction = async (pool: Pool, g: FnGoals, gen: Generator, timeout: number, dump?: string, stopEarly = false): Promise<FunctionReport> => {
   const { fn } = g;
   const r: FunctionReport = {
     ...locate(fn.node), name: fn.name, kind: fn.spec ? "spec" : "code", status: "verified", terminates: fn.total || fn.spec,
@@ -106,7 +124,7 @@ export const checkFunction = async (g: FnGoals, gen: Generator, timeout: number,
     return r;
   }
   const specs = [...gen.specs.values()];
-  if (fn.requires.length && (await satisfiable(g, g.pre!, specs, timeout)) === false) {
+  if (fn.requires.length && (await satisfiable(pool, g, g.pre!, specs, timeout)) === false) {
     r.goals.push({ ...locate(fn.requires[0]!), kind: "vacuous", message: "the preconditions contradict each other, so no call is possible", status: "failed" });
     r.status = "failed";
     return r;
@@ -120,11 +138,11 @@ export const checkFunction = async (g: FnGoals, gen: Generator, timeout: number,
     groups.set(key, [...(groups.get(key) ?? []), o]);
   }
   let n = 0;
-  for (const group of groups.values()) {
+  const checkGroup = async (group: Obligation[]): Promise<GoalReport> => {
     const first = group[0]!;
     const goal: GoalReport = { ...locate(first.node), kind: first.kind, message: first.message, status: "proved" };
     for (const o of group) {
-      const a = await solve(g, o, specs, timeout);
+      const a = await solve(pool, g, o, specs, timeout);
       if (dump) {
         fs.mkdirSync(dump, { recursive: true });
         fs.writeFileSync(path.join(dump, `${fn.name}-${fn.id}-${String(++n).padStart(3, "0")}-${o.kind}.smt2`), `; ${o.message}\n${a.smt}\n`);
@@ -135,11 +153,19 @@ export const checkFunction = async (g: FnGoals, gen: Generator, timeout: number,
       goal.counterexample = a.model;
       goal.concrete = !o.summarized;
       goal.returnLine = o.via && locate(o.via).line;
+      goal.hint = hintFor(o, a.status);
+      if (a.inputs && !o.summarized && !a.inputs.some((x) => x.source.includes("?"))) goal.inputs = a.inputs;
       if (a.status === "failed") break;
     }
-    r.goals.push(goal);
-    if (stopEarly && goal.status !== "proved") break;
-  }
+    return goal;
+  };
+  if (stopEarly) {
+    for (const group of groups.values()) {
+      const goal = await checkGroup(group);
+      r.goals.push(goal);
+      if (goal.status !== "proved") break;
+    }
+  } else r.goals = await Promise.all([...groups.values()].map(checkGroup));
   if (r.goals.some((x) => x.status !== "proved")) r.status = "failed";
   return r;
 };
@@ -147,3 +173,4 @@ export const checkFunction = async (g: FnGoals, gen: Generator, timeout: number,
 export { audit } from "./audit.ts";
 export { emit } from "./build.ts";
 export { diff } from "./diff.ts";
+export { writeTests } from "./tests.ts";

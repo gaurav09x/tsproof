@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { type Report, verifiedSources } from "./api.ts";
-import { compilerOptions, contractName } from "./frontend.ts";
-import { type Sort, showSort } from "./values.ts";
+import { THIS, compilerOptions, contractName } from "./frontend.ts";
+import { type Lit, type Sort, showSort } from "./values.ts";
 
 /** Emit JavaScript with every contract erased. Call only with a report that passed. */
 export const emit = (outDir: string, report: Report, guard = false): string[] => {
@@ -29,10 +29,16 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
       for (const fn of project.fns.values()) {
         const body = fn.node.body!;
         if (fn.file !== file || fn.spec) continue;
-        const exportedFn = exported.has(fn.symbol) || exported.has(project.checker.getExportSymbolOfSymbol(fn.symbol));
+        const owner = ts.isMethodDeclaration(fn.node) ? project.checker.getSymbolAtLocation((fn.node.parent as ts.ClassDeclaration).name!)! : fn.symbol;
+        const exportedFn = exported.has(owner) || exported.has(project.checker.getExportSymbolOfSymbol(owner));
         if (!exportedFn) continue;
         guarded = true;
-        const shapes = fn.params.map((p) => ` if (!(${shape(p.name, p.sort)})) throw new TypeError(${JSON.stringify(`${fn.name}: ${p.name} must be ${showSort(p.sort)}`)});`);
+        const own = fn.params.filter((p) => p.symbol !== THIS);
+        const shapes = own.map((p) => ` if (!(${shape(p.name, p.sort)})) throw new TypeError(${JSON.stringify(`${fn.name}: ${p.name} must be ${showSort(p.sort)}`)});`);
+        for (const p of fn.params.filter((x) => fn.modifies.includes(x.symbol))) {
+          const others = fn.params.filter((q) => q !== p).flatMap((q) => parts(q.name, q.sort));
+          if (others.length) shapes.push(` if (([${others.join(", ")}] as unknown[]).includes(${p.name})) throw new TypeError(${JSON.stringify(`${fn.name}: ${p.name} is changed, so no other argument may be the same object`)});`);
+        }
         cuts.push({ from: body.getStart() + 1, to: body.getStart() + 1, text: shapes.join("") });
         for (const r of fn.requires) {
           const st = r.parent.parent;
@@ -76,16 +82,32 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
 /** Run-time versions of the quantifiers, on one line so that line numbers stay put. */
 const HELPERS = "const $tsproof = { forall: (lo: any, hi: any, p: any) => { for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; }, exists: (lo: any, hi: any, p: any) => { for (let i = lo; i < hi; i++) if (p(i)) return true; return false; }, implies: (p: any, q: any) => !p || q }; ";
 
+/** A run-time test that `x` has this type. */
 const shape = (x: string, s: Sort): string => {
+  const among = (test: string): string => {
+    const of = (s as { of?: Lit[] }).of;
+    return of ? `(${of.map((l) => `${x} === ${JSON.stringify(l)}`).join(" || ")})` : test;
+  };
   switch (s.k) {
-    case "int": return `Number.isSafeInteger(${x})`;
-    case "number": return `typeof ${x} === "number"`;
-    case "bool": return `typeof ${x} === "boolean"`;
+    case "int": return among(`Number.isSafeInteger(${x})`);
+    case "number": return among(`typeof ${x} === "number"`);
+    case "bool": return among(`typeof ${x} === "boolean"`);
+    case "string": return among(`typeof ${x} === "string"`);
+    case "null": return `${x} === null`;
+    case "undefined": return `${x} === undefined`;
+    case "void": return "true";
     // Array.from turns holes into undefined, which then fails the element test.
     case "array": return `Array.isArray(${x}) && Array.from(${x} as any[]).every((e: any) => ${shape("e", { k: s.elem })})`;
-    case "record": return [`typeof ${x} === "object" && ${x} !== null`, ...Object.entries(s.fields).map(([f, t]) => shape(`${x}.${f}`, t))].join(" && ");
-    case "void": return "true";
+    case "record": return [`typeof ${x} === "object" && ${x} !== null`, ...Object.entries(s.fields).map(([f, t]) => `(${shape(`(${x} as any).${f}`, t)})`)].join(" && ");
+    case "union": return `(${s.alts.map((a) => `(${shape(x, a)})`).join(" || ")})`;
   }
+};
+
+/** Paths to every array and object inside a parameter, for checking that a changeable one is not shared. */
+const parts = (x: string, s: Sort): string[] => {
+  if (s.k === "array") return [x];
+  if (s.k === "record") return [x, ...Object.entries(s.fields).flatMap(([f, t]) => parts(`(${x} as any)?.${f}`, t))];
+  return s.k === "union" ? s.alts.flatMap((a) => parts(x, a)) : [];
 };
 
 const commonDir = (files: string[]): string => {

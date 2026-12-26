@@ -1,18 +1,31 @@
 import type ts from "typescript";
 
-export type Scalar = "int" | "number" | "bool";
+export type Scalar = "int" | "number" | "bool" | "string";
+export type Lit = string | number | boolean;
 export type Sort =
-  | { k: Scalar }
-  | { k: "void" }
+  /** `of` limits a scalar to literal values, as in `"a" | "b"`. */
+  | { k: Scalar; of?: Lit[] }
+  | { k: "void" | "null" | "undefined" }
   | { k: "array"; elem: Scalar }
-  | { k: "record"; name: string; fields: Record<string, Sort> };
+  /** `cls` identifies the class, for class instances. */
+  | { k: "record"; name: string; fields: Record<string, Sort>; cls?: number }
+  | { k: "union"; name: string; alts: Sort[] };
 
+export type ArrayVal = { k: "array"; elem: Scalar; t: string; len: string };
+/** `literal` marks an object literal, whose missing optional fields are certainly undefined. */
+export type RecordVal = { k: "record"; name: string; fields: Record<string, Val>; cls?: number; literal?: boolean };
 /** A symbolic value. Scalars carry one SMT term; records are flattened into their fields. */
 export type Val =
-  | { k: Scalar; t: string; lit?: number }
-  | { k: "void" }
-  | { k: "array"; elem: Scalar; t: string; len: string }
-  | { k: "record"; name: string; fields: Record<string, Val> };
+  | { k: Scalar; t: string; lit?: Lit; of?: Lit[] }
+  | { k: "void" | "null" | "undefined" }
+  | ArrayVal
+  | RecordVal
+  /** `tag` is the index of the alternative that holds. */
+  | { k: "union"; name: string; tag: string; alts: Val[] }
+  /** An array or object that can change. Its contents are in the state, so every alias sees each write. */
+  | { k: "ref"; id: number }
+  /** The payload of a union alternative that does not hold. */
+  | { k: "absent"; sort: Sort };
 
 /** Raised for anything outside the supported subset. Never swallowed: it fails the function. */
 export class Unsupported extends Error {
@@ -23,8 +36,12 @@ export class Unsupported extends Error {
   }
 }
 
+/** JavaScript strings are UTF-16, so each code unit becomes one solver character and lengths agree. */
+export const smtString = (s: string): string =>
+  `"${s.split("").map((c) => (/[A-Za-z0-9 ]/.test(c) ? c : `\\u{${c.charCodeAt(0).toString(16)}}`)).join("")}"`;
+
 export const MAX_SAFE = "9007199254740991";
-export const smtScalar = (s: Scalar): string => (s === "int" ? "Int" : s === "bool" ? "Bool" : "Float64");
+export const smtScalar = (s: Scalar): string => ({ int: "Int", bool: "Bool", number: "Float64", string: "String" })[s];
 export const smtInt = (n: number): string => (n < 0 ? `(- ${BigInt(-n)})` : `${BigInt(n)}`);
 export const inRange = (t: string): string => `(and (<= (- ${MAX_SAFE}) ${t}) (<= ${t} ${MAX_SAFE}))`;
 
@@ -38,9 +55,33 @@ export const smtDouble = (n: number): string => {
 };
 
 export const showSort = (s: Sort | Val): string => {
-  if (s.k === "array") return `${s.elem}[]`;
-  if (s.k === "record") return s.name;
-  return s.k === "bool" ? "boolean" : s.k;
+  switch (s.k) {
+    case "array": return `${s.elem === "bool" ? "boolean" : s.elem}[]`;
+    case "record": case "union": return s.name;
+    case "bool": return "boolean";
+    case "ref": return "an array or object";
+    case "absent": return showSort(s.sort);
+    default: return s.k;
+  }
+};
+
+/** Structure only: names and class numbers differ between programs. */
+export const shapeOf = (s: Sort): string => JSON.stringify(s, (k, v) => (k === "name" || k === "cls" ? undefined : v));
+export const isScalar = (v: Val | Sort): v is Extract<Val, { k: Scalar }> => v.k === "int" || v.k === "number" || v.k === "bool" || v.k === "string";
+export const holdsAggregate = (s: Sort): boolean => s.k === "array" || s.k === "record" || (s.k === "union" && s.alts.some(holdsAggregate));
+
+/** Combine alternatives, merging literals of one type. */
+export const unionOf = (parts: Sort[], name?: string): Sort => {
+  const alts: Sort[] = [];
+  for (const p of parts.flatMap((x) => (x.k === "union" ? x.alts : [x]))) {
+    const same = alts.findIndex((a) => (isScalar(a as Val) ? a.k === p.k : shapeOf(a) === shapeOf(p)));
+    if (same < 0) alts.push(p);
+    else if (isScalar(p as Val)) {
+      const a = alts[same] as { k: Scalar; of?: Lit[] }, b = p as { k: Scalar; of?: Lit[] };
+      alts[same] = a.of && b.of ? { k: a.k, of: [...new Set([...a.of, ...b.of])] } : { k: a.k };
+    }
+  }
+  return alts.length === 1 ? alts[0]! : { k: "union", name: name ?? alts.map(showSort).join(" | "), alts };
 };
 
 export const and = (xs: string[]): string => (xs.length === 0 ? "true" : xs.length === 1 ? xs[0]! : `(and ${xs.join(" ")})`);
@@ -57,4 +98,7 @@ export const PRELUDE = `
 (define-fun js_fmax ((a Float64) (b Float64)) Float64
   (ite (or (fp.isNaN a) (fp.isNaN b)) (_ NaN 11 53)
   (ite (fp.eq a b) (ite (fp.isNegative a) b a) (ite (fp.gt a b) a b))))
+(define-fun js_clip ((i Int) (n Int)) Int (ite (< i 0) (ite (< (+ n i) 0) 0 (+ n i)) (ite (> i n) n i)))
+(define-fun js_slice ((s String) (a Int) (b Int)) String
+  (str.substr s (js_clip a (str.len s)) (- (js_clip b (str.len s)) (js_clip a (str.len s)))))
 `;

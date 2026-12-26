@@ -23,6 +23,8 @@ test("a verified build emits plain JavaScript that behaves as proved", () => {
       const n = await import(${JSON.stringify(path.join(out, "numbers.js"))});
       const s = await import(${JSON.stringify(path.join(out, "search.js"))});
       const a = await import(${JSON.stringify(path.join(out, "account.js"))});
+      const e = await import(${JSON.stringify(path.join(out, "everyday.js"))});
+      for (let m = 1; m <= 12; m++) for (const leap of [true, false]) assert.equal(e.daysInMonth(m, leap), new Date(leap ? 2024 : 2023, m, 0).getDate());
       assert.equal(n.factorial(18), 6402373705728000);
       assert.equal(n.sum(1000), 499500);
       assert.equal(n.clamp(11, 0, 10), 10);
@@ -31,6 +33,8 @@ test("a verified build emits plain JavaScript that behaves as proved", () => {
         const t = k % 40, i = s.binarySearch(xs, t);
         assert.equal(i === -1, !xs.includes(t));
         if (i !== -1) assert.equal(xs[i], t);
+        assert.equal(e.contains(xs, t), xs.includes(t));
+        assert.equal(e.smallest(xs), Math.min(...xs));
         assert.equal(s.largest(xs), Math.max(...xs));
       }
       assert.deepEqual(a.transfer({ id: 1, balance: 10 }, { id: 2, balance: 5 }, 4), { from: { id: 1, balance: 6 }, to: { id: 2, balance: 9 } });

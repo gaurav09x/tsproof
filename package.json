@@ -1,7 +1,7 @@
 {
   "name": "tsproof",
-  "version": "0.1.0",
-  "description": "Contracts for TypeScript, checked by proof: a verifier built on the TypeScript compiler API and Z3.",
+  "version": "0.2.0",
+  "description": "Prove your TypeScript functions correct. Write contracts in plain TypeScript, and tsproof proves them for every input or shows one that breaks them.",
   "type": "module",
   "bin": {
     "tsproof": "dist/cli.js"
@@ -11,6 +11,22 @@
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
     },
+    "./std": {
+      "types": "./dist/std/index.d.ts",
+      "default": "./dist/std/index.js"
+    },
+    "./std/int": {
+      "types": "./dist/std/int.d.ts",
+      "default": "./dist/std/int.js"
+    },
+    "./std/array": {
+      "types": "./dist/std/array.d.ts",
+      "default": "./dist/std/array.js"
+    },
+    "./std/sorted": {
+      "types": "./dist/std/sorted.d.ts",
+      "default": "./dist/std/sorted.js"
+    },
     "./api": {
       "types": "./dist/api.d.ts",
       "default": "./dist/api.js"
@@ -18,17 +34,23 @@
   },
   "files": [
     "dist",
+    "std",
+    "docs",
     "README.md"
   ],
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && npm run build:std",
     "typecheck": "npm run build && tsc -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.ts",
-    "check": "node dist/cli.js check examples/verified",
-    "prepublishOnly": "npm run typecheck && node --test test/*.test.ts"
+    "check": "node dist/cli.js check examples/verified std",
+    "prepublishOnly": "npm run typecheck && node --test test/*.test.ts",
+    "build:std": "node dist/cli.js build std --out dist/std --no-cache && tsc -p tsconfig.std.json",
+    "docs": "node scripts/docs.ts",
+    "site": "node scripts/site.ts",
+    "test:vscode": "node scripts/vscode-test.ts"
   },
   "dependencies": {
     "typescript": "5.9",
@@ -43,7 +65,7 @@
     "type": "git",
     "url": "git+https://github.com/probita-ai/tsproof.git"
   },
-  "homepage": "https://github.com/probita-ai/tsproof#readme",
+  "homepage": "https://probita-ai.github.io/tsproof/",
   "bugs": {
     "url": "https://github.com/probita-ai/tsproof/issues"
   },
@@ -58,5 +80,6 @@
   ],
   "publishConfig": {
     "access": "public"
-  }
+  },
+  "sideEffects": false
 }

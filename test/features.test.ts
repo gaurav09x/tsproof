@@ -96,3 +96,28 @@ export function one(): int { total(); return inner(1); }`);
   assert.throws(() => m.px({ x: 1 }), TypeError);
   assert.throws(() => m.px(null), TypeError);
 }));
+
+test("guards cover the newer types and shared arguments", () => project(async ({ dir, write }) => {
+  const f = write(`import { modifies } from "tsproof";
+export interface P { kind: "a" | "b"; n?: int }
+export const text = (s: string, x: int | null): int => { total(); return x ?? s.length; };
+export const pick = (p: P): boolean => { total(); return p.kind === "a"; };
+export const put = (xs: int[], o: { ys: readonly int[] }): void => { total(); modifies(xs); requires(xs.length > 0); xs[0] = 1; };
+export class C { constructor(readonly n: int) {} add(k: int): int { total(); requires(k > 0 && k < 9 && this.n > 0 && this.n < 9); return this.n + k; } }`);
+  const r = await verify([f]);
+  assert.equal(r.ok, true, JSON.stringify(r.errors) + JSON.stringify(r.functions.map((x) => x.error)));
+  emit(path.join(dir, "out"), r, true);
+  const m = await import(path.join(dir, "out/a.js"));
+  assert.equal(m.text("abc", null), 3);
+  assert.throws(() => m.text(1, null), TypeError);
+  assert.throws(() => m.text("a", undefined), TypeError);
+  assert.equal(m.pick({ kind: "a" }), true);
+  assert.throws(() => m.pick({ kind: "c" }), TypeError);
+  assert.throws(() => m.pick({ kind: "a", n: "1" }), TypeError);
+  const xs = [5];
+  m.put(xs, { ys: [5] });
+  assert.deepEqual(xs, [1]);
+  assert.throws(() => m.put(xs, { ys: xs }), /no other argument/);
+  assert.equal(new m.C(2).add(3), 5);
+  assert.throws(() => new m.C(2).add(-1), RangeError);
+}));
