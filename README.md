@@ -186,6 +186,8 @@ npm test
 
 `src/frontend.ts` reads contracts, `src/exec.ts` runs functions symbolically, `src/vcgen.ts` collects the goals, and `src/solver.ts` asks Z3. `npm run docs` and `npm run site` write the documentation from the source. `npm run test:vscode` tries the extension in your own VS Code. `test/soundness.test.ts` holds wrong programs that must never pass; add one whenever you extend the subset.
 
+To release, run `npm version minor` (or `patch`) on a branch without tagging (`--no-git-tag-version`), merge it, then push a tag such as `v0.3.0` from `main`. A workflow runs the tests and publishes that version to npm.
+
 ## License
 
 Apache-2.0
