@@ -122,6 +122,7 @@ export class Exec {
       this.assumeEnsures(fn, this.entry, this.freshVal(fn.ret, "result", s), s, this.entryHeap);
       return;
     }
+    this.out.trivial = this.anyResult(st);
     if (!fn.node.body || !ts.isBlock(fn.node.body)) throw new Unsupported(fn.node, "a verified function needs a block body");
     this.outcomes = this.block(fn.body, st);
     for (const o of this.outcomes) {
@@ -139,6 +140,32 @@ export class Exec {
         const show: Obligation["show"] = o.val!.k === "void" ? [] : [{ label: "result", val: o.val! }];
         this.prove("ensures", e.body.getText(), e.body, goal, s, o.node, show, e);
       }
+    }
+  }
+
+  /** The postconditions, about a result and changes that could be anything. */
+  private anyResult(entry: State): Obligation | undefined {
+    const { fn } = this;
+    // A function that returns and changes nothing can only state a fact, which is a fair use of a contract.
+    if (fn.ensures.length === 0 || (fn.ret.k === "void" && fn.modifies.length === 0)) return undefined;
+    const st = fork(entry);
+    const from = this.out.obligations.length;
+    try {
+      for (const p of fn.modifies) this.forget((this.entry.get(p) as { id: number }).id, undefined, st);
+      const result = this.freshVal(fn.ret, "result", st);
+      const goals = fn.ensures.map((e) => {
+        const env = new Map(this.entry);
+        if (e.parameters[0]) env.set(this.checker.getSymbolAtLocation(e.parameters[0].name)!, result);
+        return this.bool(e.body as ts.Expression, { ...st, env, index: undefined, old: this.entryHeap, clause: true }, CONTRACT);
+      });
+      this.prove("trivial", "the postconditions hold for every result, so they promise nothing", fn.ensures[0]!.body, `(and ${goals.join(" ")})`, st);
+      return this.out.obligations.at(-1);
+    } catch (e) {
+      if (!(e instanceof Unsupported)) throw e;
+      return undefined; // The body's own check reports it.
+    } finally {
+      this.out.obligations.length = from;
+      this.touched.clear();
     }
   }
 

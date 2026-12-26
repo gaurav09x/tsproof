@@ -25,6 +25,8 @@ export interface FnGoals {
   obligations: Obligation[];
   /** Preconditions, checked for satisfiability so that a contradiction cannot prove everything. */
   pre?: string[];
+  /** Proved only if the postconditions hold whatever the function returns or changes, so they promise nothing. */
+  trivial?: Obligation;
   decls: Map<string, string>;
   assumptions: ts.Node[];
   deps: Set<Fn>;

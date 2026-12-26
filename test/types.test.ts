@@ -53,7 +53,7 @@ export const bad_type_useFind = (xs: readonly int[]): int => { total(); const i 
 export const bad_ensures_undefinedIsNotNull = (x: int | null | undefined): boolean => { total(); ensures((r) => r); return x !== null || x === null && x !== undefined ? x !== undefined : true; };
 export const ok_variable = (xs: readonly int[]): int | null => { total(); ensures((r) => (r === null) === (xs.length === 0)); let best: int | null = null; for (const x of xs) { invariant((best === null) === (index() === 0)); if (best === null || x > best) best = x; } return best; };
 
-export const ok_area = (s: Shape): int => { total(); requires(implies(s.kind === "box", true)); ensures((r) => r >= -9007199254740991); switch (s.kind) { case "circle": return s.radius; case "box": return s.width; } };
+export const ok_area = (s: Shape): int => { total(); requires(implies(s.kind === "box", true)); ensures((r) => s.kind !== "circle" || r === s.radius); switch (s.kind) { case "circle": return s.radius; case "box": return s.width; } };
 export const ok_tag = (s: Shape): boolean => { total(); ensures((r) => r === (s.kind === "circle")); return s.kind !== "box"; };
 export const bad_type_wrongField = (s: Shape): int => { total(); return (s as { kind: "circle"; radius: int }).radius; };
 export const ok_make = (n: int): Shape => { total(); ensures((r) => r.kind === (n > 0 ? "circle" : "box")); if (n > 0) return { kind: "circle", radius: n }; return { kind: "box", width: 0, height: 0 }; };

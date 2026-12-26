@@ -167,6 +167,11 @@ export const checkFunction = async (pool: Pool, g: FnGoals, gen: Generator, time
     }
   } else r.goals = await Promise.all([...groups.values()].map(checkGroup));
   if (r.goals.some((x) => x.status !== "proved")) r.status = "failed";
+  // Worth asking only once everything else holds. Real contracts are often slow to refute, so this gets less time.
+  else if (g.trivial && !stopEarly && (await solve(pool, g, g.trivial, specs, Math.min(timeout, 2000))).status === "proved") {
+    r.goals.push({ ...locate(g.trivial.node), kind: "trivial", message: g.trivial.message, status: "failed", hint: hintFor(g.trivial, "failed") });
+    r.status = "failed";
+  }
   return r;
 };
 

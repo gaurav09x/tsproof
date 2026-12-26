@@ -1,6 +1,6 @@
 {
   "name": "tsproof",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Prove your TypeScript functions correct. Write contracts in plain TypeScript, and tsproof proves them for every input or shows one that breaks them.",
   "type": "module",
   "bin": {
@@ -54,7 +54,7 @@
   },
   "dependencies": {
     "typescript": "5.9",
-    "z3-solver": "^5.5.0"
+    "z3-solver": "5.5.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12"

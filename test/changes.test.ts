@@ -9,7 +9,7 @@ const set = (xs: int[], i: int, v: int): void => { total(); modifies(xs); requir
 const same = (xs: int[]): int[] => { total(); ensures((r) => r.length === xs.length); return xs; };
 const copy = (xs: readonly int[]): int[] => { total(); fresh(); ensures((r) => r.length === xs.length && forall(0, xs.length, (i) => r[i]! === xs[i]!)); return xs.slice(); };
 const read = (xs: readonly int[]): int => { total(); requires(xs.length > 0); ensures((r) => r === xs[0]!); return xs[0]!; };
-const both = (xs: int[], ys: readonly int[]): void => { total(); modifies(xs); requires(xs.length > 0 && ys.length > 0); ensures(() => ys[0]! === old(ys)[0]!); xs[0] = 1; };
+const both = (xs: int[], ys: readonly int[]): void => { total(); modifies(xs); requires(xs.length > 0 && ys.length > 0); ensures(() => xs[0]! === 1 && ys[0]! === old(ys)[0]!); xs[0] = 1; };
 
 export const ok_literal = (): int => { total(); ensures((r) => r === 5); const xs = [1, 2]; xs[0] = 3; return xs[0]! + xs[1]!; };
 export const ok_push = (): int => { total(); ensures((r) => r === 3); const xs: int[] = []; xs.push(1); xs.push(2); return xs[0]! + xs[1]!; };

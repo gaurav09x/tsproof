@@ -62,6 +62,7 @@ Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
 | `length` | An array could get an invalid length | Bound the number of items |
 | `throw` | A `throw` can be reached | Rule the case out |
 | `override` | A method breaks the contract of the one it replaces | Accept as much and promise as much |
+| `trivial` | The postconditions hold whatever is returned | Say what the result is |
 | `vacuous` | No input meets `requires` | Fix the contradiction |
 
 Read `concrete` before trusting a counterexample:

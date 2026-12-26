@@ -123,7 +123,7 @@ They run as plain JavaScript and load nothing else, and you can use them with or
 
 Three things a passing proof does not tell you:
 
-**Is the contract worth anything?** `audit` makes small changes to each body, such as `>` to `<`, and proves it again. If the changed body still passes but returns something different, the contract has a hole:
+**Is the contract worth anything?** `check` fails if every possible result would satisfy the contract, or if no input meets its `requires`. `audit` goes further. It makes small changes to each body, such as `>` to `<`, and proves it again. If the changed body still passes but returns something different, the contract has a hole:
 
 ```console
 ✗ pick  0/2 changes caught, 1 harmless
@@ -175,7 +175,7 @@ Not supported, and reported as an error if used in a verified function: arrays o
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
 - Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, and arguments of the declared types (or `--guard`).
 
-If Z3 can't decide a goal in time, the result is "not proved", never a pass. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
+If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
 
 ## Development
 
